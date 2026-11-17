@@ -1,36 +1,96 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# AHM Safety Dashboard (poc-ahm-dashboard)
 
-## Getting Started
+Dashboard frontend untuk memantau keselamatan dan okupansi area AHM.
 
-First, run the development server:
+## Teknologi
+
+- Next.js (App Router) + TypeScript
+- Tailwind CSS v4
+- shadcn/ui (Radix UI) + Lucide icons
+- ESLint + Prettier
+- Font: Inter
+
+## Prasyarat
+
+- Node.js 20.9 atau lebih baru
+- npm
+- Git
+
+## Cara Install
+
+```bash
+git clone https://github.com/Indismart-Kreatif-Solusi/poc-ahm-dashboard.git
+cd poc-ahm-dashboard
+npm install
+cp .env.example .env.local
+```
+
+Di Windows PowerShell, ganti `cp` dengan `Copy-Item .env.example .env.local`.
+Lalu isi nilai di `.env.local` sesuai environment.
+
+## Cara Menjalankan
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Buka http://localhost:3000.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Script
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Perintah         | Fungsi                         |
+| ---------------- | ------------------------------ |
+| `npm run dev`    | Menjalankan server development |
+| `npm run build`  | Build untuk production         |
+| `npm run lint`   | Mengecek kode dengan ESLint    |
+| `npm run format` | Merapikan kode dengan Prettier |
 
-## Learn More
+## Environment Variable
 
-To learn more about Next.js, take a look at the following resources:
+| Nama                   | Keterangan      | Contoh                      |
+| ---------------------- | --------------- | --------------------------- |
+| `NEXT_PUBLIC_API_URL`  | URL backend API | `http://localhost:8000/api` |
+| `NEXT_PUBLIC_APP_NAME` | Nama aplikasi   | `AHM Safety Dashboard`      |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Struktur Folder
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```
+app/              Halaman dan layout (App Router)
+components/       Komponen aplikasi
+components/ui/    Komponen shadcn/ui
+lib/              Fungsi bantu
+public/           Aset statis
+```
 
-## Deploy on Vercel
+## Warna Tema
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Warna didefinisikan sebagai token di `app/globals.css` dan dipakai sebagai class Tailwind.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- Brand: `bg-brand-ungu`, `bg-brand-lavender`, `bg-brand-teal`, `bg-brand-mint`, `bg-brand-navy`
+- Status: `bg-status-danger` (kritis), `bg-status-warning` (waspada), `bg-status-safe` (aman)
+
+Komponen `StatusBadge` (`components/status-badge.tsx`) menampilkan badge status:
+
+```tsx
+<StatusBadge status="danger" />
+```
+
+## Menambah Komponen shadcn/ui
+
+```bash
+npx shadcn@latest add <nama-komponen>
+```
+
+## Alur Git
+
+- `main`: branch stabil
+- `develop`: branch integrasi
+- `feature/*`: branch per fitur, dibuat dari `develop`
+
+Buat Pull Request dengan target `develop`.
+
+```bash
+git checkout develop
+git pull
+git checkout -b feature/nama-fitur
+```

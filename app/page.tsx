@@ -1,69 +1,161 @@
-import Image from "next/image";
+import { StatusBadge, type StatusType } from "@/components/status-badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+
+type Detection = {
+  time: string;
+  area: string;
+  type: string;
+  camera: string;
+  status: StatusType;
+};
+
+// Data contoh (diambil dari desain), nanti diganti data dari API
+const DETECTIONS: Detection[] = [
+  {
+    time: "16:31",
+    area: "Area Tengah",
+    type: "Tanpa APD (helm)",
+    camera: "CAM-B07",
+    status: "danger",
+  },
+  {
+    time: "16:24",
+    area: "Ramp Masuk",
+    type: "Masuk zona terlarang",
+    camera: "CAM-P02",
+    status: "warning",
+  },
+  { time: "15:58", area: "Area Tengah", type: "Okupansi > 90%", camera: "CAM-B02", status: "safe" },
+];
 
 export default function Home() {
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <main className="mx-auto max-w-4xl space-y-8 p-8">
+      <header>
+        <h1 className="text-2xl font-semibold text-brand-navy">AHM Safety Dashboard</h1>
+        <p className="text-muted-foreground">Halaman tes komponen dan token warna.</p>
+      </header>
+
+      {/* 1. Button */}
+      <section className="space-y-3">
+        <h2 className="font-semibold">Button</h2>
+        <div className="flex flex-wrap gap-3">
+          <Button>Primary (ungu)</Button>
+          <Button variant="secondary">Secondary</Button>
+          <Button variant="outline">Outline</Button>
+          <Button variant="destructive">Destructive</Button>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+      </section>
+
+      {/* 2. Warna status (kriteria selesai) */}
+      <section className="space-y-3">
+        <h2 className="font-semibold">Warna Status</h2>
+        <div className="flex flex-wrap gap-3">
+          <StatusBadge status="danger" />
+          <StatusBadge status="warning" />
+          <StatusBadge status="safe" />
         </div>
-      </main>
-    </div>
+        <div className="flex flex-wrap gap-3">
+          <div className="rounded-md bg-status-danger px-4 py-2 text-white">bg-status-danger</div>
+          <div className="rounded-md bg-status-warning px-4 py-2 text-white">bg-status-warning</div>
+          <div className="rounded-md bg-status-safe px-4 py-2 text-white">bg-status-safe</div>
+        </div>
+      </section>
+
+      {/* 3. Warna brand */}
+      <section className="space-y-3">
+        <h2 className="font-semibold">Warna Brand</h2>
+        <div className="flex flex-wrap gap-3">
+          <div className="rounded-md bg-brand-ungu px-4 py-2 text-white">Ungu</div>
+          <div className="rounded-md bg-brand-lavender px-4 py-2 text-brand-navy">Lavender</div>
+          <div className="rounded-md bg-brand-teal px-4 py-2 text-white">Teal</div>
+          <div className="rounded-md bg-brand-mint px-4 py-2 text-brand-navy">Mint</div>
+          <div className="rounded-md bg-brand-navy px-4 py-2 text-white">Navy</div>
+        </div>
+      </section>
+
+      {/* 4. Card + Select */}
+      <section className="space-y-3">
+        <h2 className="font-semibold">Card & Select</h2>
+        <Card className="max-w-sm">
+          <CardHeader>
+            <CardTitle>Okupansi Area</CardTitle>
+            <CardDescription>Pilih area yang ingin dipantau</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Select>
+              <SelectTrigger>
+                <SelectValue placeholder="Pilih area" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="tengah">Area Tengah</SelectItem>
+                <SelectItem value="ramp">Ramp Masuk</SelectItem>
+                <SelectItem value="utara">Blok Utara</SelectItem>
+              </SelectContent>
+            </Select>
+          </CardContent>
+        </Card>
+      </section>
+
+      {/* 5. Skeleton */}
+      <section className="space-y-3">
+        <h2 className="font-semibold">Skeleton</h2>
+        <div className="space-y-2">
+          <Skeleton className="h-6 w-1/3" />
+          <Skeleton className="h-4 w-full" />
+          <Skeleton className="h-4 w-2/3" />
+        </div>
+      </section>
+
+      {/* 6. Table + StatusBadge */}
+      <section className="space-y-3">
+        <h2 className="font-semibold">Table</h2>
+        <Card>
+          <CardContent className="pt-6">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Waktu</TableHead>
+                  <TableHead>Area</TableHead>
+                  <TableHead>Jenis Deteksi</TableHead>
+                  <TableHead>Kamera</TableHead>
+                  <TableHead>Status</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {DETECTIONS.map((item) => (
+                  <TableRow key={`${item.time}-${item.camera}`}>
+                    <TableCell>{item.time}</TableCell>
+                    <TableCell>{item.area}</TableCell>
+                    <TableCell>{item.type}</TableCell>
+                    <TableCell>{item.camera}</TableCell>
+                    <TableCell>
+                      <StatusBadge status={item.status} />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      </section>
+    </main>
   );
 }
