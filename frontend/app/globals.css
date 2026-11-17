@@ -1,26 +1,87 @@
 @import "tailwindcss";
 
+/* ===== Token warna AHM  ===== */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --radius: 0.75rem;
+
+  /* Brand AHM */
+  --brand-ungu: #6c3fc5;
+  --brand-lavender: #b9a3f0;
+  --brand-teal: #2ec4b6;
+  --brand-mint: #cbf3ee;
+  --brand-navy: #1b1b2f;
+
+  /* Status keselamatan */
+  --status-danger: #e5484d;
+  --status-warning: #f76b15;
+  --status-safe: #30a46c;
+
+  /* Token shadcn dipetakan ke brand */
+  --background: #f6f6f9;
+  --foreground: #1b1b2f;
+  --card: #ffffff;
+  --card-foreground: #1b1b2f;
+  --popover: #ffffff;
+  --popover-foreground: #1b1b2f;
+  --primary: #6c3fc5;
+  --primary-foreground: #ffffff;
+  --secondary: #b9a3f0;
+  --secondary-foreground: #1b1b2f;
+  --accent: #cbf3ee;
+  --accent-foreground: #1b1b2f;
+  --muted: #f1f1f5;
+  --muted-foreground: #7a7a8c;
+  --border: #e8e8ee;
+  --input: #e8e8ee;
+  --ring: #6c3fc5;
+  --destructive: #e5484d;
 }
 
+/* ===== Daftarkan token shadcn ke Tailwind ===== */
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  /* Brand AHM */
+  --color-brand-ungu: var(--brand-ungu);
+  --color-brand-lavender: var(--brand-lavender);
+  --color-brand-teal: var(--brand-teal);
+  --color-brand-mint: var(--brand-mint);
+  --color-brand-navy: var(--brand-navy);
+
+  /* Status keselamatan */
+  --color-status-danger: var(--status-danger);
+  --color-status-warning: var(--status-warning);
+  --color-status-safe: var(--status-safe);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+/* ===== Gaya dasar: border abu-abu, latar dan teks sesuai tema ===== */
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
   }
-}
-
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  body {
+    @apply bg-background text-foreground;
+  }
 }
