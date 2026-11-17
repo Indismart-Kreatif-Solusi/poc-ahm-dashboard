@@ -41,7 +41,7 @@ Semua perintah dijalankan dari folder `backend/`.
    ```bash
    python -m venv .venv
    .venv\Scripts\activate       # Windows (Mac/Linux: source .venv/bin/activate)
-   pip install "fastapi[standard]" sqlmodel alembic "psycopg[binary]" pydantic-settings
+   pip install -r requirements.txt
    ```
 
 4. **Buat migrasi pertama, lalu terapkan ke database:**
@@ -57,6 +57,22 @@ Semua perintah dijalankan dari folder `backend/`.
    Buka http://localhost:8000/docs untuk mencoba API.
 
 > Kalau pakai `uv`, awali perintah dengan `uv run`, contoh: `uv run alembic upgrade head`, `uv run fastapi dev`.
+
+## Menjalankan dengan Docker (tanpa install Python/PostgreSQL)
+
+```bash
+docker compose up --build        # jalankan database + backend
+docker compose down              # matikan (data database tetap tersimpan)
+```
+
+API di http://localhost:8000/docs. Kode di `app/` langsung auto-reload.
+
+Perintah alembic dijalankan di dalam container:
+```bash
+docker compose exec backend alembic revision --autogenerate -m "buat tabel item"
+docker compose exec backend alembic upgrade head
+```
+File migrasi baru otomatis muncul di folder `alembic/versions/` di laptop.
 
 ## Alur kerja Alembic sehari-hari
 
