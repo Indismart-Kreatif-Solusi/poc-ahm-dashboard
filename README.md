@@ -54,12 +54,34 @@ Buka http://localhost:3000.
 
 ## Struktur Folder
 
+Struktur menggabungkan pendekatan type-based dan feature-based.
+
 ```
-app/              Halaman dan layout (App Router)
-components/       Komponen aplikasi
-components/ui/    Komponen shadcn/ui
-lib/              Fungsi bantu
-public/           Aset statis
+src/
+├── app/                  Routing dan halaman (App Router)
+├── components/
+│   ├── ui/               Komponen shadcn/ui
+│   ├── layout/           Komponen layout (Sidebar, Header)
+│   └── shared/           Komponen reusable lintas fitur (mis. StatusBadge)
+├── features/             Kode per fitur
+│   └── <nama-fitur>/
+│       ├── components/   Komponen khusus fitur
+│       ├── hooks/        Hook khusus fitur
+│       ├── services/     Pemanggilan API fitur
+│       └── types.ts      Tipe data fitur
+├── hooks/                Custom hook umum
+├── lib/                  API client, utils, constants
+├── types/                Tipe global
+└── mocks/                Data dummy
+```
+
+### Path alias
+
+`@/*` menunjuk ke `src/*`. Contoh:
+
+```tsx
+import { Button } from "@/components/ui/button";
+import { StatusBadge } from "@/components/shared/status-badge";
 ```
 
 ## Warna Tema
@@ -69,7 +91,7 @@ Warna didefinisikan sebagai token di `app/globals.css` dan dipakai sebagai class
 - Brand: `bg-brand-ungu`, `bg-brand-lavender`, `bg-brand-teal`, `bg-brand-mint`, `bg-brand-navy`
 - Status: `bg-status-danger` (kritis), `bg-status-warning` (waspada), `bg-status-safe` (aman)
 
-Komponen `StatusBadge` (`components/status-badge.tsx`) menampilkan badge status:
+Komponen `StatusBadge` (`src/components/shared/status-badge.tsx`) menampilkan badge status:
 
 ```tsx
 <StatusBadge status="danger" />

@@ -1,4 +1,4 @@
-import { StatusBadge, type StatusType } from "@/components/status-badge";
+import { StatusBadge, type StatusType } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
