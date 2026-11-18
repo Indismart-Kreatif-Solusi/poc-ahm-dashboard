@@ -1,0 +1,14 @@
+[project]
+name = "poc-ahm-dashboard-backend"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi[standard]>=0.115",
+    "sqlmodel>=0.0.22",
+    "alembic>=1.13",
+    "psycopg[binary]>=3.2",
+    "pydantic-settings>=2.2",
+]
+
+[tool.fastapi]
+entrypoint = "app.main:app"
