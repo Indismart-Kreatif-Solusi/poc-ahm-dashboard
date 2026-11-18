@@ -1,0 +1,18 @@
+{
+  "occupancy": {
+    "current": 1248,
+    "capacity": 1800,
+    "percent": 69,
+    "busiestZone": "Area Tengah",
+    "busiestPercent": 92
+  },
+  "livePeople": { "count": 1248, "trendPercent": 7.4, "peakCount": 1262, "peakTime": "14:10" },
+  "violations": {
+    "total": 37,
+    "trendPercent": 12,
+    "noPpe": 18,
+    "restrictedZone": 11,
+    "overLimit": 8
+  },
+  "compliance": { "rate": 94.2, "target": 95, "compliant": 601, "total": 638 }
+}

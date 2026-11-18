@@ -1,0 +1,14 @@
+{
+  "capacity": 1800,
+  "peakTime": "17:30",
+  "peakCount": 1620,
+  "accuracy": 93,
+  "points": [
+    { "time": "06:00", "actual": 480, "predicted": null },
+    { "time": "09:00", "actual": 980, "predicted": null },
+    { "time": "12:00", "actual": 1010, "predicted": null },
+    { "time": "15:00", "actual": 1130, "predicted": null },
+    { "time": "18:00", "actual": null, "predicted": 1500 },
+    { "time": "21:00", "actual": null, "predicted": 420 }
+  ]
+}

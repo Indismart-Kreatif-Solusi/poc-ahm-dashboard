@@ -51,6 +51,7 @@ Buka http://localhost:3000.
 | ---------------------- | --------------- | --------------------------- |
 | `NEXT_PUBLIC_API_URL`  | URL backend API | `http://localhost:8000/api` |
 | `NEXT_PUBLIC_APP_NAME` | Nama aplikasi   | `AHM Safety Dashboard`      |
+| `NEXT_PUBLIC_USE_MOCK` | `true` = data dummy, `false` = API asli | `true` |
 
 ## Struktur Folder
 
@@ -83,6 +84,28 @@ src/
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/shared/status-badge";
 ```
+## Data Layer
+
+- **API client**: `src/lib/api-client.ts` (axios, base URL dari `NEXT_PUBLIC_API_URL`, error dibungkus `ApiError`)
+- **React Query**: `QueryProvider` di `src/app/layout.tsx`, default (staleTime, retry, refetchInterval) di `src/lib/constants.ts`
+- **Mock data**: file JSON di `src/mocks/`, tipe di `src/features/<fitur>/types.ts`
+- **Chart**: Recharts, contoh di `src/features/violations/components/violations-hourly-chart.tsx`
+
+### Mock atau API asli
+
+Diatur lewat `NEXT_PUBLIC_USE_MOCK` di `.env.local`:
+
+- `true`: data dari `src/mocks`
+- `false`: data dari `NEXT_PUBLIC_API_URL`
+
+Restart `npm run dev` setelah mengubah env.
+
+### Menambah data fitur baru
+
+1. Tipe di `src/features/<fitur>/types.ts`
+2. Data dummy di `src/mocks/<nama>.json`
+3. Service: `fetchWithMock<Tipe>("/endpoint", mockData as Tipe)`
+4. Hook: `useQuery({ queryKey, queryFn })`
 
 ## Warna Tema
 

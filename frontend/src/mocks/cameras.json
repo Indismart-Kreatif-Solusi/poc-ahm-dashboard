@@ -1,0 +1,6 @@
+[
+  { "id": "CAM-B07", "name": "Kamera Basement 07", "area": "Area Tengah", "status": "online" },
+  { "id": "CAM-P02", "name": "Kamera Ramp 02", "area": "Ramp Masuk", "status": "online" },
+  { "id": "CAM-L03", "name": "Kamera Loading 03", "area": "Gerbang Keluar", "status": "online" },
+  { "id": "CAM-A11", "name": "Kamera Blok A 11", "area": "Blok Utara", "status": "offline" }
+]
