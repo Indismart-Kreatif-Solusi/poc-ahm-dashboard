@@ -1,0 +1,10 @@
+{
+  "total": 1248,
+  "byZone": [
+    { "zone": "Area Tengah", "percent": 33.0 },
+    { "zone": "Blok Selatan", "percent": 31.9 },
+    { "zone": "Blok Utara", "percent": 21.5 },
+    { "zone": "Ramp Masuk", "percent": 7.7 },
+    { "zone": "Gerbang Keluar", "percent": 5.9 }
+  ]
+}

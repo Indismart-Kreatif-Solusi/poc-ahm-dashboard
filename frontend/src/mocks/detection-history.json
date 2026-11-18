@@ -1,0 +1,38 @@
+[
+  {
+    "id": "d1",
+    "time": "16:31",
+    "area": "Area Tengah",
+    "type": "Tanpa APD",
+    "detail": "helm",
+    "camera": "CAM-B07",
+    "status": "open"
+  },
+  {
+    "id": "d2",
+    "time": "16:24",
+    "area": "Ramp Masuk",
+    "type": "Masuk zona terlarang",
+    "detail": "2 orang",
+    "camera": "CAM-P02",
+    "status": "processing"
+  },
+  {
+    "id": "d3",
+    "time": "16:12",
+    "area": "Gerbang Keluar",
+    "type": "Batas aman forklift",
+    "detail": "81%",
+    "camera": "CAM-L03",
+    "status": "processing"
+  },
+  {
+    "id": "d4",
+    "time": "15:58",
+    "area": "Area Tengah",
+    "type": "Okupansi > 90%",
+    "detail": "91%",
+    "camera": "CAM-B02",
+    "status": "done"
+  }
+]

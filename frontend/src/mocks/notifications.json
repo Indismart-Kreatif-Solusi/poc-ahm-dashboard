@@ -1,0 +1,26 @@
+[
+  {
+    "id": "n1",
+    "title": "Okupansi kritis",
+    "message": "Area Tengah mencapai 92% kapasitas",
+    "time": "16:31",
+    "read": false,
+    "severity": "danger"
+  },
+  {
+    "id": "n2",
+    "title": "Pelanggaran APD",
+    "message": "Terdeteksi tanpa helm di Ramp Masuk",
+    "time": "16:24",
+    "read": false,
+    "severity": "warning"
+  },
+  {
+    "id": "n3",
+    "title": "Laporan harian siap",
+    "message": "Laporan 15 Nov 2026 sudah tersedia",
+    "time": "06:00",
+    "read": true,
+    "severity": "info"
+  }
+]
