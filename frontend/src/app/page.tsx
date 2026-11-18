@@ -1,5 +1,6 @@
-import { StatusBadge, type StatusType } from "@/components/status-badge";
+import { StatusBadge, type StatusType } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
+import { ViolationsHourlyChart } from "@/features/violations/components/violations-hourly-chart";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Select,
@@ -155,6 +156,11 @@ export default function Home() {
             </Table>
           </CardContent>
         </Card>
+      </section>
+            {/* Chart dari mock via React Query */}
+      <section className="space-y-3">
+        <h2 className="font-semibold">Chart</h2>
+        <ViolationsHourlyChart />
       </section>
     </main>
   );

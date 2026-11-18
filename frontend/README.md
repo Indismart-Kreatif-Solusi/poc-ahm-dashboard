@@ -51,16 +51,61 @@ Buka http://localhost:3000.
 | ---------------------- | --------------- | --------------------------- |
 | `NEXT_PUBLIC_API_URL`  | URL backend API | `http://localhost:8000/api` |
 | `NEXT_PUBLIC_APP_NAME` | Nama aplikasi   | `AHM Safety Dashboard`      |
+| `NEXT_PUBLIC_USE_MOCK` | `true` = data dummy, `false` = API asli | `true` |
 
 ## Struktur Folder
 
+Struktur menggabungkan pendekatan type-based dan feature-based.
+
 ```
-app/              Halaman dan layout (App Router)
-components/       Komponen aplikasi
-components/ui/    Komponen shadcn/ui
-lib/              Fungsi bantu
-public/           Aset statis
+src/
+├── app/                  Routing dan halaman (App Router)
+├── components/
+│   ├── ui/               Komponen shadcn/ui
+│   ├── layout/           Komponen layout (Sidebar, Header)
+│   └── shared/           Komponen reusable lintas fitur (mis. StatusBadge)
+├── features/             Kode per fitur
+│   └── <nama-fitur>/
+│       ├── components/   Komponen khusus fitur
+│       ├── hooks/        Hook khusus fitur
+│       ├── services/     Pemanggilan API fitur
+│       └── types.ts      Tipe data fitur
+├── hooks/                Custom hook umum
+├── lib/                  API client, utils, constants
+├── types/                Tipe global
+└── mocks/                Data dummy
 ```
+
+### Path alias
+
+`@/*` menunjuk ke `src/*`. Contoh:
+
+```tsx
+import { Button } from "@/components/ui/button";
+import { StatusBadge } from "@/components/shared/status-badge";
+```
+## Data Layer
+
+- **API client**: `src/lib/api-client.ts` (axios, base URL dari `NEXT_PUBLIC_API_URL`, error dibungkus `ApiError`)
+- **React Query**: `QueryProvider` di `src/app/layout.tsx`, default (staleTime, retry, refetchInterval) di `src/lib/constants.ts`
+- **Mock data**: file JSON di `src/mocks/`, tipe di `src/features/<fitur>/types.ts`
+- **Chart**: Recharts, contoh di `src/features/violations/components/violations-hourly-chart.tsx`
+
+### Mock atau API asli
+
+Diatur lewat `NEXT_PUBLIC_USE_MOCK` di `.env.local`:
+
+- `true`: data dari `src/mocks`
+- `false`: data dari `NEXT_PUBLIC_API_URL`
+
+Restart `npm run dev` setelah mengubah env.
+
+### Menambah data fitur baru
+
+1. Tipe di `src/features/<fitur>/types.ts`
+2. Data dummy di `src/mocks/<nama>.json`
+3. Service: `fetchWithMock<Tipe>("/endpoint", mockData as Tipe)`
+4. Hook: `useQuery({ queryKey, queryFn })`
 
 ## Warna Tema
 
