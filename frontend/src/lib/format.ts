@@ -21,3 +21,14 @@ export function formatDateTimeWib(iso: string) {
 
   return `${day} · ${time} WIB`;
 }
+const LOCALE = "id-ID";
+
+// Contoh: 1248 menjadi "1.248"
+export function formatNumber(value: number) {
+  return new Intl.NumberFormat(LOCALE).format(value);
+}
+
+// Contoh: 94.2 menjadi "94,2" dan 12 menjadi "12"
+export function formatDecimal(value: number, maxFractionDigits = 1) {
+  return new Intl.NumberFormat(LOCALE, { maximumFractionDigits: maxFractionDigits }).format(value);
+}
