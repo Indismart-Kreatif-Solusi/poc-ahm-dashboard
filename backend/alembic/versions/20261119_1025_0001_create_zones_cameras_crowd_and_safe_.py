@@ -34,7 +34,7 @@ def upgrade():
     sa.PrimaryKeyConstraint('id')
     )
     op.create_table('crowd_events',
-    sa.Column('id', sa.BigInteger().with_variant(sa.Integer(), 'sqlite'), nullable=False),
+    sa.Column('id', sa.BigInteger(), nullable=False),
     sa.Column('occurred_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('zone_id', sa.Integer(), nullable=False),
     sa.Column('camera_id', sa.Integer(), nullable=False),
@@ -45,7 +45,7 @@ def upgrade():
     )
     op.create_index('ix_crowd_events_zone_time', 'crowd_events', ['zone_id', 'occurred_at'], unique=False)
     op.create_table('safe_zone_events',
-    sa.Column('id', sa.BigInteger().with_variant(sa.Integer(), 'sqlite'), nullable=False),
+    sa.Column('id', sa.BigInteger(), nullable=False),
     sa.Column('occurred_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('zone_id', sa.Integer(), nullable=False),
     sa.Column('camera_id', sa.Integer(), nullable=False),

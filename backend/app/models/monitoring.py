@@ -8,7 +8,7 @@
 from datetime import datetime, timezone
 from enum import Enum
 
-from sqlalchemy import BigInteger, Column, DateTime, Index, Integer
+from sqlalchemy import BigInteger, Column, DateTime, Index
 from sqlmodel import Field, SQLModel
 
 
@@ -16,9 +16,9 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-# BIGSERIAL di PostgreSQL; INTEGER di SQLite supaya auto-increment tetap jalan.
+# BIGINT (BIGSERIAL di PostgreSQL) karena tabel event bisa sangat besar.
 def big_pk() -> Column:
-    return Column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True)
+    return Column(BigInteger, primary_key=True)
 
 
 class ZoneType(str, Enum):
