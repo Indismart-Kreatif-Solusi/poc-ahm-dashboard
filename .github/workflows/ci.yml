@@ -101,7 +101,7 @@ jobs:
           --health-retries 5
 
     env:
-      DATABASE_URL: postgresql+psycopg://ci_user:ci_dummy_password@127.0.0.1:15432ahm_dashboard_test
+      DATABASE_URL: postgresql+psycopg://ci_user:ci_dummy_password@127.0.0.1:15432/ahm_dashboard_test
       FRONTEND_HOST: http://localhost:3000
       SECRET_KEY: ci-dummy-secret-key-not-for-production
 
