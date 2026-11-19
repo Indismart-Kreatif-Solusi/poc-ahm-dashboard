@@ -23,7 +23,7 @@ jobs:
   # =========================================================================
   security-scan:
     name: Shift-Left Security Scan
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, lci-dev-server]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -37,7 +37,7 @@ jobs:
           GITLEAKS_ENABLE_SUMMARY: "true"
 
       - name: Vulnerability & Misconfig Scan (Trivy FS - Soft Fail)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@master
         with:
           scan-type: "fs"
           scan-ref: "."
@@ -51,7 +51,7 @@ jobs:
   # =========================================================================
   detect-changes:
     name: Detect Workspace Changes
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, lci-dev-server]
     needs: security-scan
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
