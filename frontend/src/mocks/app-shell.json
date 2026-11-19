@@ -1,0 +1,18 @@
+{
+  "appName": "AHM Safety",
+  "appSubtitle": "Command Center",
+  "header": {
+    "title": "Laporan Keselamatan & Okupansi",
+    "description": "Pantau okupansi area, pelanggaran safe zone, dan prediksi kepadatan secara real-time.",
+    "updatedAt": "2026-11-16T16:35:00+07:00"
+  },
+  "user": { "name": "Rizky Ananda", "initials": "RA", "role": "Safety Officer · Shift 2" },
+  "team": [{ "initials": "RA" }, { "initials": "DP" }, { "initials": "SN" }, { "initials": "FH" }],
+  "navBadges": { "violations": 37, "notifications": 5, "cctv": 42 },
+  "viewTabs": [
+    { "id": "summary", "label": "Ringkasan" },
+    { "id": "area-map", "label": "Peta area" },
+    { "id": "trend", "label": "Tren" },
+    { "id": "history", "label": "Riwayat" }
+  ]
+}
