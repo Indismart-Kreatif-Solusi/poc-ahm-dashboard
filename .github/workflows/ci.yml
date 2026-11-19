@@ -30,11 +30,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Secret Scanning (Gitleaks)
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_ENABLE_SUMMARY: "true"
+      - name: Secret Scanning (Gitleaks CLI)
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/path" zricethezav/gitleaks:latest detect \
+            --source="/path" \
+            --verbose \
+            --redact
 
       - name: Vulnerability & Misconfig Scan (Trivy FS - Soft Fail)
         uses: aquasecurity/trivy-action@master
