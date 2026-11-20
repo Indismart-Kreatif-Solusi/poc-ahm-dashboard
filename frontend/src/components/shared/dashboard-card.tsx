@@ -7,6 +7,7 @@ type DashboardCardProps = {
   title: string;
   icon: LucideIcon;
   meta?: string;
+  action?: React.ReactNode; // kontrol tambahan di kanan atas, misalnya dropdown area
   className?: string;
   children: React.ReactNode;
 };
@@ -15,6 +16,7 @@ export function DashboardCard({
   title,
   icon: Icon,
   meta,
+  action,
   className,
   children,
 }: DashboardCardProps) {
@@ -35,6 +37,7 @@ export function DashboardCard({
           >
             <Maximize2 className="size-3.5" />
           </button>
+          {action}
         </CardAction>
       </CardHeader>
       <CardContent>{children}</CardContent>

@@ -1,4 +1,5 @@
 import type { ViolationHourly } from "@/features/violations/types";
+import { VIOLATION_SERIES } from "@/lib/chart-colors";
 
 // Shift malam: jam 22 sampai 05 (pengaturan tampilan, bukan data)
 const NIGHT_SHIFT_START_HOUR = 22;
@@ -19,10 +20,11 @@ export const isNightHour = (hour: string) => {
 
 export const isMidnight = (hour: string) => hourNumber(hour) === 0;
 
-export const totalOf = (row: ViolationHourly) => row.noPpe + row.restrictedZone + row.overLimit;
+export const totalOf = (row: ViolationHourly) =>
+  VIOLATION_SERIES.reduce((sum, series) => sum + row[series.key], 0);
 
 export const peakOf = (row: ViolationHourly) =>
-  Math.max(row.noPpe, row.restrictedZone, row.overLimit);
+  Math.max(...VIOLATION_SERIES.map((series) => row[series.key]));
 
 const sumOf = (rows: ViolationHourly[]) => rows.reduce((sum, row) => sum + totalOf(row), 0);
 

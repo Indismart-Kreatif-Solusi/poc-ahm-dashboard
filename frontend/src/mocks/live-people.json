@@ -1,0 +1,50 @@
+{
+  "all": {
+    "count": 1248,
+    "trendPercent": 7.4,
+    "trendWindowMinutes": 15,
+    "peakCount": 1262,
+    "peakTime": "14:10",
+    "series": [640, 700, 760, 820, 880, 950, 1010, 1060, 1100, 1140, 1180, 1215, 1235, 1248]
+  },
+  "1": {
+    "count": 412,
+    "trendPercent": 9.1,
+    "trendWindowMinutes": 15,
+    "peakCount": 430,
+    "peakTime": "14:05",
+    "series": [180, 205, 230, 255, 280, 305, 330, 350, 365, 380, 392, 401, 408, 412]
+  },
+  "2": {
+    "count": 96,
+    "trendPercent": 4.3,
+    "trendWindowMinutes": 15,
+    "peakCount": 108,
+    "peakTime": "13:40",
+    "series": [40, 48, 55, 62, 70, 78, 84, 90, 95, 99, 98, 97, 96, 96]
+  },
+  "3": {
+    "count": 268,
+    "trendPercent": 6.8,
+    "trendWindowMinutes": 15,
+    "peakCount": 281,
+    "peakTime": "14:20",
+    "series": [120, 140, 160, 180, 200, 215, 228, 240, 250, 257, 262, 265, 267, 268]
+  },
+  "4": {
+    "count": 74,
+    "trendPercent": -2.6,
+    "trendWindowMinutes": 15,
+    "peakCount": 92,
+    "peakTime": "12:30",
+    "series": [30, 38, 45, 52, 60, 68, 76, 84, 90, 88, 84, 80, 77, 74]
+  },
+  "5": {
+    "count": 398,
+    "trendPercent": 8.2,
+    "trendWindowMinutes": 15,
+    "peakCount": 410,
+    "peakTime": "14:15",
+    "series": [170, 195, 220, 245, 270, 295, 320, 340, 355, 368, 378, 386, 393, 398]
+  }
+}

@@ -1,45 +1,10 @@
 {
   "floor": "Basement P1",
   "zones": [
-    {
-      "id": 1,
-      "name": "Area Tengah",
-      "occupancy": 412,
-      "capacity": 450,
-      "percent": 92,
-      "riskScore": 86
-    },
-    {
-      "id": 2,
-      "name": "Ramp Masuk",
-      "occupancy": 96,
-      "capacity": 120,
-      "percent": 80,
-      "riskScore": 72
-    },
-    {
-      "id": 3,
-      "name": "Blok Utara",
-      "occupancy": 268,
-      "capacity": 340,
-      "percent": 79,
-      "riskScore": 64
-    },
-    {
-      "id": 4,
-      "name": "Gerbang Keluar",
-      "occupancy": 74,
-      "capacity": 150,
-      "percent": 49,
-      "riskScore": 38
-    },
-    {
-      "id": 5,
-      "name": "Blok Selatan",
-      "occupancy": 398,
-      "capacity": 740,
-      "percent": 54,
-      "riskScore": 30
-    }
+    { "id": 1, "name": "Area Tengah", "occupancy": 412, "capacity": 450, "percent": 92 },
+    { "id": 2, "name": "Ramp Masuk", "occupancy": 96, "capacity": 120, "percent": 80 },
+    { "id": 3, "name": "Blok Utara", "occupancy": 268, "capacity": 340, "percent": 79 },
+    { "id": 4, "name": "Gerbang Keluar", "occupancy": 74, "capacity": 150, "percent": 49 },
+    { "id": 5, "name": "Blok Selatan", "occupancy": 398, "capacity": 740, "percent": 54 }
   ]
 }

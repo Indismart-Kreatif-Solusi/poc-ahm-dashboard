@@ -1,8 +1,17 @@
 // Satu-satunya tempat warna chart, mengikuti Color Guide AHM
 export const VIOLATION_SERIES = [
-  { key: "noPpe", label: "Tanpa APD", color: "var(--brand-ungu)" },
-  { key: "restrictedZone", label: "Masuk zona terlarang", color: "var(--brand-lavender)" },
-  { key: "overLimit", label: "Lewat batas aman", color: "var(--brand-teal)" },
+  {
+    key: "restrictedZone",
+    label: "Masuk zona terlarang",
+    shortLabel: "Zona terlarang",
+    color: "var(--brand-lavender)",
+  },
+  {
+    key: "overLimit",
+    label: "Lewat batas aman",
+    shortLabel: "Lewat batas aman",
+    color: "var(--brand-teal)",
+  },
 ] as const;
 
 export type ViolationKey = (typeof VIOLATION_SERIES)[number]["key"];

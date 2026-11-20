@@ -4,7 +4,6 @@ export type AreaZone = {
   occupancy: number;
   capacity: number;
   percent: number;
-  riskScore: number;
 };
 
 export type AreaMapData = {

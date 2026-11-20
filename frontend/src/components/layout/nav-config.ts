@@ -10,6 +10,7 @@ import {
   Shield,
   TrendingUp,
   Users,
+  Video,
   type LucideIcon,
 } from "lucide-react";
 
@@ -32,6 +33,7 @@ export const NAV_GROUPS: NavGroup[] = [
     title: "Overview",
     items: [
       { href: "/dashboard", label: "Dashboard", icon: LayoutGrid },
+      { href: "/live-view", label: "Live View", icon: Video },
       { href: "/area-map", label: "Peta Area", icon: MapIcon },
       { href: "/occupancy", label: "Okupansi", icon: Users },
       { href: "/violations", label: "Pelanggaran", icon: Shield, badgeKey: "violations" },

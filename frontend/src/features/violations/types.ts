@@ -1,6 +1,5 @@
 export type ViolationHourly = {
-  hour: string;
-  noPpe: number;
+  hour: string; // contoh: "17:00"
   restrictedZone: number;
   overLimit: number;
 };

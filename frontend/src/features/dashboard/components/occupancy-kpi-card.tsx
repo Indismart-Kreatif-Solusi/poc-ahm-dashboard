@@ -7,12 +7,13 @@ import { formatNumber } from "@/lib/format";
 type StatProps = {
   value: string;
   label: string;
+  className?: string;
 };
 
-function Stat({ value, label }: StatProps) {
+function Stat({ value, label, className }: StatProps) {
   return (
-    <div className="text-center">
-      <p className="text-lg font-semibold text-brand-navy tabular-nums 2xl:text-2xl">{value}</p>
+    <div className={className}>
+      <p className="text-xl font-semibold text-brand-navy tabular-nums">{value}</p>
       <p className="text-xs text-muted-foreground">{label}</p>
     </div>
   );
@@ -21,10 +22,10 @@ function Stat({ value, label }: StatProps) {
 export function OccupancyKpiCard({ data }: { data: OccupancySummary }) {
   return (
     <DashboardCard title="Okupansi Area vs Kapasitas" icon={Gauge}>
-      <div className="flex items-start justify-center gap-4 2xl:gap-6">
-        <Stat value={formatNumber(data.current)} label="Di area" />
-        <Stat value={formatNumber(data.capacity)} label="Kapasitas" />
-        <Stat value={`${data.percent}%`} label="Terisi" />
+      <div className="grid grid-cols-3">
+        <Stat value={formatNumber(data.current)} label="Di area" className="text-left" />
+        <Stat value={formatNumber(data.capacity)} label="Kapasitas" className="text-center" />
+        <Stat value={`${data.percent}%`} label="Terisi" className="text-right" />
       </div>
 
       <div>
@@ -41,9 +42,9 @@ export function OccupancyKpiCard({ data }: { data: OccupancySummary }) {
             style={{ width: `${data.percent}%` }}
           />
         </div>
-        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted-foreground">
+        <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>{data.startTime}</span>
-          <span className="order-last w-full text-center font-medium text-status-warning 2xl:order-none 2xl:w-auto">
+          <span className="truncate font-medium text-status-warning">
             Tertinggi: {data.busiestZone} {data.busiestPercent}%
           </span>
           <span>Sekarang</span>
