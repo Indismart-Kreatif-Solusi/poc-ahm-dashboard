@@ -21,7 +21,7 @@ function Stat({ value, label, className }: StatProps) {
 
 export function OccupancyKpiCard({ data }: { data: OccupancySummary }) {
   return (
-    <DashboardCard title="Okupansi Area vs Kapasitas" icon={Gauge}>
+    <DashboardCard title="Okupansi Area vs Kapasitas" icon={Gauge} centerContent>
       <div className="grid grid-cols-3">
         <Stat value={formatNumber(data.current)} label="Di area" className="text-left" />
         <Stat value={formatNumber(data.capacity)} label="Kapasitas" className="text-center" />

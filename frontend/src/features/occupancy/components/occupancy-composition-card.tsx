@@ -4,15 +4,18 @@ import { Users } from "lucide-react";
 
 import { DashboardCard } from "@/components/shared/dashboard-card";
 import { DonutChart, type DonutItem } from "@/components/shared/donut-chart";
+import { useCardExpand } from "@/components/shared/expandable-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDashboardSummary } from "@/features/dashboard/hooks/use-dashboard-summary";
 import { useOccupancyComposition } from "@/features/occupancy/hooks/use-occupancy-composition";
 import { VIOLATION_SERIES, ZONE_COLORS } from "@/lib/chart-colors";
 import { formatNumber } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 export function OccupancyCompositionCard() {
   const composition = useOccupancyComposition();
   const summary = useDashboardSummary();
+  const { expanded } = useCardExpand();
 
   const isError = composition.isError || summary.isError;
   const isReady = composition.data && summary.data;
@@ -52,7 +55,13 @@ export function OccupancyCompositionCard() {
       {!isReady && !isError && <Skeleton className="h-64 w-full" />}
 
       {composition.data && summary.data && (
-        <div className="grid gap-6 sm:grid-cols-2">
+        <div
+          className={cn(
+            "grid gap-6 sm:grid-cols-2",
+              expanded &&
+              "sm:min-h-0 sm:flex-1 sm:grid-rows-[auto_minmax(0,1fr)_auto] sm:gap-x-12 sm:gap-y-0",
+          )}
+        >
           <DonutChart
             title="Okupansi per Zona"
             items={zoneItems}

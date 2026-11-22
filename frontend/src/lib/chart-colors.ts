@@ -24,3 +24,9 @@ export const ZONE_COLORS = [
   "var(--brand-navy)",
   "var(--brand-mint)",
 ] as const;
+
+
+export const PREDICTION_SERIES = {
+  actual: { label: "Aktual", color: "var(--brand-ungu)" },
+  predicted: { label: "Prediksi model", color: "var(--brand-teal)" },
+} as const;
