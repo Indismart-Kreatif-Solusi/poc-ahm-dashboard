@@ -1,0 +1,43 @@
+{
+  "success": true,
+  "data": {
+    "capacity": 1800,
+    "now": { "at": "2026-11-16T16:35:00+07:00", "actual": 1248 },
+    "band_pct": 8,
+    "series": [
+      { "bucket_start": "2026-11-16T06:00:00+07:00", "actual": 480, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T06:30:00+07:00", "actual": 565, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T07:00:00+07:00", "actual": 650, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T07:30:00+07:00", "actual": 740, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T08:00:00+07:00", "actual": 830, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T08:30:00+07:00", "actual": 905, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T09:00:00+07:00", "actual": 980, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T09:30:00+07:00", "actual": 1020, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T10:00:00+07:00", "actual": 1060, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T10:30:00+07:00", "actual": 1075, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T11:00:00+07:00", "actual": 1090, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T11:30:00+07:00", "actual": 1060, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T12:00:00+07:00", "actual": 1030, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T12:30:00+07:00", "actual": 1015, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T13:00:00+07:00", "actual": 1000, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T13:30:00+07:00", "actual": 1035, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T14:00:00+07:00", "actual": 1070, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T14:30:00+07:00", "actual": 1100, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T15:00:00+07:00", "actual": 1130, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T15:30:00+07:00", "actual": 1170, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T16:00:00+07:00", "actual": 1210, "predicted": null, "lower": null, "upper": null },
+      { "bucket_start": "2026-11-16T16:30:00+07:00", "actual": 1248, "predicted": 1248, "lower": 1148, "upper": 1348 },
+      { "bucket_start": "2026-11-16T17:00:00+07:00", "actual": null, "predicted": 1520, "lower": 1398, "upper": 1642 },
+      { "bucket_start": "2026-11-16T17:30:00+07:00", "actual": null, "predicted": 1620, "lower": 1490, "upper": 1750 },
+      { "bucket_start": "2026-11-16T18:00:00+07:00", "actual": null, "predicted": 1500, "lower": 1380, "upper": 1620 },
+      { "bucket_start": "2026-11-16T18:30:00+07:00", "actual": null, "predicted": 1310, "lower": 1205, "upper": 1415 },
+      { "bucket_start": "2026-11-16T19:00:00+07:00", "actual": null, "predicted": 1080, "lower": 994, "upper": 1166 },
+      { "bucket_start": "2026-11-16T19:30:00+07:00", "actual": null, "predicted": 860, "lower": 791, "upper": 929 },
+      { "bucket_start": "2026-11-16T20:00:00+07:00", "actual": null, "predicted": 660, "lower": 607, "upper": 713 },
+      { "bucket_start": "2026-11-16T20:30:00+07:00", "actual": null, "predicted": 520, "lower": 478, "upper": 562 },
+      { "bucket_start": "2026-11-16T21:00:00+07:00", "actual": null, "predicted": 420, "lower": 386, "upper": 454 },
+      { "bucket_start": "2026-11-16T21:30:00+07:00", "actual": null, "predicted": 350, "lower": 322, "upper": 378 },
+      { "bucket_start": "2026-11-16T22:00:00+07:00", "actual": null, "predicted": 300, "lower": 276, "upper": 324 }
+    ]
+  }
+}

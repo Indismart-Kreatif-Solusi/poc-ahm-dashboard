@@ -1,0 +1,42 @@
+{
+  "success": true,
+  "data": {
+    "granularity": "hour",
+    "series": [
+      { "bucket_start": "2026-11-15T17:00:00+07:00", "total": 2, "by_type": { "restricted_zone": 1, "safety_line": 1, "no_ppe": 0 }, "entries": 180, "shift": "shift_2" },
+      { "bucket_start": "2026-11-15T18:00:00+07:00", "total": 1, "by_type": { "restricted_zone": 1, "safety_line": 0, "no_ppe": 0 }, "entries": 210, "shift": "shift_2" },
+      { "bucket_start": "2026-11-15T19:00:00+07:00", "total": 2, "by_type": { "restricted_zone": 1, "safety_line": 1, "no_ppe": 0 }, "entries": 160, "shift": "shift_2" },
+      { "bucket_start": "2026-11-15T20:00:00+07:00", "total": 1, "by_type": { "restricted_zone": 0, "safety_line": 1, "no_ppe": 0 }, "entries": 90, "shift": "shift_2" },
+      { "bucket_start": "2026-11-15T21:00:00+07:00", "total": 0, "by_type": { "restricted_zone": 0, "safety_line": 0, "no_ppe": 0 }, "entries": 60, "shift": "shift_2" },
+      { "bucket_start": "2026-11-15T22:00:00+07:00", "total": 1, "by_type": { "restricted_zone": 0, "safety_line": 1, "no_ppe": 0 }, "entries": 30, "shift": "shift_3" },
+      { "bucket_start": "2026-11-15T23:00:00+07:00", "total": 0, "by_type": { "restricted_zone": 0, "safety_line": 0, "no_ppe": 0 }, "entries": 15, "shift": "shift_3" },
+      { "bucket_start": "2026-11-16T00:00:00+07:00", "total": 0, "by_type": { "restricted_zone": 0, "safety_line": 0, "no_ppe": 0 }, "entries": 5, "shift": "shift_3" },
+      { "bucket_start": "2026-11-16T01:00:00+07:00", "total": 0, "by_type": { "restricted_zone": 0, "safety_line": 0, "no_ppe": 0 }, "entries": 3, "shift": "shift_3" },
+      { "bucket_start": "2026-11-16T02:00:00+07:00", "total": 0, "by_type": { "restricted_zone": 0, "safety_line": 0, "no_ppe": 0 }, "entries": 2, "shift": "shift_3" },
+      { "bucket_start": "2026-11-16T03:00:00+07:00", "total": 0, "by_type": { "restricted_zone": 0, "safety_line": 0, "no_ppe": 0 }, "entries": 2, "shift": "shift_3" },
+      { "bucket_start": "2026-11-16T04:00:00+07:00", "total": 0, "by_type": { "restricted_zone": 0, "safety_line": 0, "no_ppe": 0 }, "entries": 4, "shift": "shift_3" },
+      { "bucket_start": "2026-11-16T05:00:00+07:00", "total": 0, "by_type": { "restricted_zone": 0, "safety_line": 0, "no_ppe": 0 }, "entries": 18, "shift": "shift_3" },
+      { "bucket_start": "2026-11-16T06:00:00+07:00", "total": 1, "by_type": { "restricted_zone": 1, "safety_line": 0, "no_ppe": 0 }, "entries": 150, "shift": "shift_1" },
+      { "bucket_start": "2026-11-16T07:00:00+07:00", "total": 2, "by_type": { "restricted_zone": 1, "safety_line": 1, "no_ppe": 0 }, "entries": 360, "shift": "shift_1" },
+      { "bucket_start": "2026-11-16T08:00:00+07:00", "total": 3, "by_type": { "restricted_zone": 2, "safety_line": 1, "no_ppe": 0 }, "entries": 420, "shift": "shift_1" },
+      { "bucket_start": "2026-11-16T09:00:00+07:00", "total": 2, "by_type": { "restricted_zone": 1, "safety_line": 1, "no_ppe": 0 }, "entries": 390, "shift": "shift_1" },
+      { "bucket_start": "2026-11-16T10:00:00+07:00", "total": 1, "by_type": { "restricted_zone": 1, "safety_line": 0, "no_ppe": 0 }, "entries": 322, "shift": "shift_1" },
+      { "bucket_start": "2026-11-16T11:00:00+07:00", "total": 2, "by_type": { "restricted_zone": 1, "safety_line": 1, "no_ppe": 0 }, "entries": 300, "shift": "shift_1" },
+      { "bucket_start": "2026-11-16T12:00:00+07:00", "total": 1, "by_type": { "restricted_zone": 0, "safety_line": 1, "no_ppe": 0 }, "entries": 247, "shift": "shift_1" },
+      { "bucket_start": "2026-11-16T13:00:00+07:00", "total": 2, "by_type": { "restricted_zone": 1, "safety_line": 1, "no_ppe": 0 }, "entries": 270, "shift": "shift_1" },
+      { "bucket_start": "2026-11-16T14:00:00+07:00", "total": 4, "by_type": { "restricted_zone": 2, "safety_line": 2, "no_ppe": 0 }, "entries": 368, "shift": "shift_2" },
+      { "bucket_start": "2026-11-16T15:00:00+07:00", "total": 1, "by_type": { "restricted_zone": 1, "safety_line": 0, "no_ppe": 0 }, "entries": 285, "shift": "shift_2" },
+      { "bucket_start": "2026-11-16T16:00:00+07:00", "total": 0, "by_type": { "restricted_zone": 0, "safety_line": 0, "no_ppe": 0 }, "entries": 266, "shift": "shift_2" }
+    ],
+    "summary": {
+      "last_24h_total": 26,
+      "period_total": 19,
+      "peak": { "bucket_start": "2026-11-16T14:00:00+07:00", "count": 4 },
+      "top_zones": [
+        { "id": 2, "name": "Ramp Masuk", "count": 7 },
+        { "id": 1, "name": "Area Tengah", "count": 6 },
+        { "id": 5, "name": "Gerbang Keluar", "count": 3 }
+      ]
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "success": true,
+  "data": [
+    { "id": 1, "name": "Area Tengah", "type": "parking", "type_label": "Parkir", "capacity": 450 },
+    { "id": 2, "name": "Ramp Masuk", "type": "entry_access", "type_label": "Akses masuk", "capacity": 120 },
+    { "id": 3, "name": "Blok Utara", "type": "parking", "type_label": "Parkir", "capacity": 340 },
+    { "id": 4, "name": "Gerbang Keluar", "type": "exit_access", "type_label": "Akses keluar", "capacity": 150 },
+    { "id": 5, "name": "Blok Selatan", "type": "parking", "type_label": "Parkir", "capacity": 740 }
+  ],
+  "meta": { "total": 5, "total_capacity": 1800 }
+}

@@ -85,3 +85,28 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* ===== Scrollbar tipis dan halus (halaman dan tabel) ===== */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--brand-lavender) 80%, transparent) transparent;
+}
+
+
+/* ===== Layar kecil (< 640px): teks dinaikkan supaya terbaca ===== */
+@media (max-width: 639px) {
+  .text-xs {
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+  }
+
+  /* Teks di dalam grafik */
+  .recharts-wrapper text {
+    font-size: 0.75rem;
+  }
+
+  /* Label yang menimpa batang di grafik sempit */
+  .hide-label-mobile .recharts-label {
+    display: none;
+  }
+}

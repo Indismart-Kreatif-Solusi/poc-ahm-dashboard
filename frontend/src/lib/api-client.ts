@@ -1,16 +1,25 @@
 import axios, { type AxiosError } from "axios";
 
+import { ApiError } from "@/lib/api/errors";
+import type { ApiErrorCode, ApiErrorDetail } from "@/lib/api/types";
 import { API_URL } from "@/lib/constants";
 
-export class ApiError extends Error {
-  status?: number;
+export { ApiError };
 
-  constructor(message: string, status?: number) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-  }
-}
+// Bentuk error dari backend: { success: false, error: { code, message, details } }
+type ErrorPayload = {
+  message?: string;
+  error?: { code?: ApiErrorCode; message?: string; details?: ApiErrorDetail[] };
+};
+
+const CODE_BY_STATUS: Record<number, ApiErrorCode> = {
+  400: "VALIDATION_ERROR",
+  401: "UNAUTHORIZED",
+  403: "FORBIDDEN",
+  404: "NOT_FOUND",
+  409: "CONFLICT",
+  500: "INTERNAL_ERROR",
+};
 
 export const apiClient = axios.create({
   baseURL: API_URL,
@@ -18,18 +27,35 @@ export const apiClient = axios.create({
   headers: { "Content-Type": "application/json" },
 });
 
-// Request: tempat menambah token auth nanti
+// Request: tempat menambah token auth nanti (Epic Fondasi).
 apiClient.interceptors.request.use((config) => config);
 
-// Response: ubah semua error jadi ApiError dengan pesan yang jelas
+// Response: ubah semua error jadi ApiError dengan kode dari kontrak.
 apiClient.interceptors.response.use(
   (response) => response,
-  (error: AxiosError<{ message?: string }>) => {
+  (error: AxiosError<ErrorPayload>) => {
     const status = error.response?.status;
-    const message =
-      error.response?.data?.message ??
-      (error.code === "ECONNABORTED" ? "Permintaan timeout" : error.message);
+    const payload = error.response?.data;
 
-    return Promise.reject(new ApiError(message, status));
+    if (error.code === "ECONNABORTED") {
+      return Promise.reject(
+        new ApiError("Permintaan timeout.", { code: "NETWORK_ERROR", status }),
+      );
+    }
+
+    if (!error.response) {
+      return Promise.reject(new ApiError("Tidak dapat terhubung ke server.", { code: "NETWORK_ERROR" }));
+    }
+
+    const message =
+      payload?.error?.message ?? payload?.message ?? error.message ?? "Terjadi kesalahan.";
+
+    return Promise.reject(
+      new ApiError(message, {
+        code: payload?.error?.code ?? (status ? CODE_BY_STATUS[status] : undefined),
+        status,
+        details: payload?.error?.details,
+      }),
+    );
   },
 );
