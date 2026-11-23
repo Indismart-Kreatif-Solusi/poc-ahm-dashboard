@@ -1,5 +1,39 @@
 const TIME_ZONE = "Asia/Jakarta";
 
+// Timestamp kontrak selalu ISO 8601 dengan offset +07:00, jadi jam WIB
+// bisa dibaca langsung dari string tanpa konversi zona waktu.
+// Contoh: "2026-11-16T16:35:00+07:00" menjadi "16:35"
+export function formatClock(iso: string) {
+  return iso.slice(11, 16);
+}
+
+// Contoh: "2026-11-16T16:35:02+07:00" menjadi "16 Nov 2026 · 16:35:02"
+export function formatDateTimeSeconds(iso: string) {
+  const date = new Date(iso);
+
+  const day = new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: TIME_ZONE,
+  }).format(date);
+
+  return `${day} · ${iso.slice(11, 19)}`;
+}
+
+// Contoh: "2026-11-16" menjadi "16 Nov 2026"
+export function formatDateOnly(isoDate: string) {
+  if (!isoDate) return "";
+
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: TIME_ZONE,
+  }).format(new Date(`${isoDate}T00:00:00+07:00`));
+}
+
+
 // Contoh hasil: "Senin, 16 Nov 2026 · 16:35 WIB"
 export function formatDateTimeWib(iso: string) {
   const date = new Date(iso);

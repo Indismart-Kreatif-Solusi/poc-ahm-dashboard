@@ -2,7 +2,6 @@
 
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 
-import { useCardExpand } from "@/components/shared/expandable-card";
 import { formatNumber, formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -42,13 +41,47 @@ function DonutTooltip({ active, payload, unit }: DonutTooltipProps) {
   );
 }
 
+type DonutLegendProps = {
+  items: DonutItem[];
+  showCount?: boolean; // tampilkan jumlah sebelum persen, mis. "11 · 57,9%"
+  className?: string;
+};
+
+/**
+ * Daftar keterangan satu kolom: titik warna, label, lalu angka rata kanan.
+ * Dipisah dari donut supaya beberapa donut bisa berbagi satu baris keterangan
+ * dua kolom seperti Figma (zona di kiri, pelanggaran di kanan).
+ */
+export function DonutLegend({ items, showCount = false, className }: DonutLegendProps) {
+  return (
+    // content-start: baris tidak ikut meregang saat kolom sebelahnya lebih panjang
+    // (dulu legend 2 item jadi berjarak jauh karena grid-nya stretch).
+    <ul className={cn("grid content-start gap-y-1.5", className)}>
+      {items.map((item) => (
+        <li key={item.key} className="flex items-center gap-2 text-[11px]">
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 text-muted-foreground">
+            <span className="size-2 shrink-0 rounded-sm" style={{ background: item.color }} />
+            <span className="truncate">{item.label}</span>
+          </span>
+          {/* Angka rata kanan, menempel tepi kanan kolom seperti Figma */}
+          <span className="shrink-0 text-right text-foreground tabular-nums">
+            {showCount
+              ? `${formatNumber(item.value)} · ${formatPercent(item.percent)}%`
+              : `${formatPercent(item.percent)}%`}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 type DonutChartProps = {
   title: string;
   items: DonutItem[];
   centerValue: string;
   centerLabel: string;
   unit: string; // satuan di tooltip, misalnya "orang"
-  showCount?: boolean; // legend: "18 · 48,6%" bila true, "48,6%" bila false
+  showLegend?: boolean; // false bila keterangan digambar bersama donut lain
 };
 
 export function DonutChart({
@@ -57,24 +90,13 @@ export function DonutChart({
   centerValue,
   centerLabel,
   unit,
-  showCount = false,
+  showLegend = true,
 }: DonutChartProps) {
-  const { expanded } = useCardExpand();
-
   return (
-        <div
-      className={cn(
-        "min-w-0",
-        expanded &&
-          "mx-auto flex min-h-0 w-full max-w-xl flex-col sm:row-span-3 sm:grid sm:grid-rows-subgrid",
-      )}
-    >
-      <p className={cn("mb-2 text-xs text-muted-foreground", expanded && "mb-3 text-center")}>
-        {title}
-      </p>
+    <div className="flex min-w-0 flex-col">
+      <p className="mb-2 text-xs text-muted-foreground">{title}</p>
 
-      {/* Diperbesar: donut mengisi sisa tinggi kartu, legend tetap di bawahnya */}
-        <div className={cn("relative", expanded ? "min-h-56 flex-1" : "h-36 sm:h-32")}>
+      <div className="relative mx-auto aspect-square h-40 max-w-full">
         <div className="absolute inset-0">
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
@@ -106,21 +128,7 @@ export function DonutChart({
         </div>
       </div>
 
-      <ul className={cn("mt-3 space-y-1.5", expanded && "mt-4 shrink-0 space-y-2")}>
-        {items.map((item) => (
-          <li key={item.key} className="flex items-center justify-between gap-2 text-xs">
-            <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
-              <span className="size-2 shrink-0 rounded-sm" style={{ background: item.color }} />
-              <span className="truncate">{item.label}</span>
-            </span>
-            <span className="shrink-0 text-foreground tabular-nums">
-              {showCount
-                ? `${formatNumber(item.value)} · ${formatPercent(item.percent)}%`
-                : `${formatPercent(item.percent)}%`}
-            </span>
-          </li>
-        ))}
-      </ul>
+      {showLegend && <DonutLegend items={items} className="mt-3" />}
     </div>
   );
 }

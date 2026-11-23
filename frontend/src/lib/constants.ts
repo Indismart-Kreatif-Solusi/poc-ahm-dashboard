@@ -6,9 +6,15 @@ export const USE_MOCK = process.env.NEXT_PUBLIC_USE_MOCK === "true";
 // Simulasi waktu loading saat memakai mock (ms)
 export const MOCK_DELAY_MS = 500;
 
-// Default React Query
+// Default React Query.
+// refetchInterval sengaja tidak dipasang global: hanya card "Live" yang perlu
+// polling, dan intervalnya diatur per query (lihat LIVE_REFETCH_MS di bawah).
 export const QUERY_CONFIG = {
   staleTime: 30_000, // data dianggap segar selama 30 detik
   retry: 2, // ulangi 2 kali kalau gagal
-  refetchInterval: 60_000, // ambil ulang otomatis tiap 1 menit
 } as const;
+
+// Polling sementara sebelum WebSocket (R1) tersedia.
+// Kontrak bagian 3.9: O1/O2 tiap 15-30 detik, D1 tiap 5-10 detik.
+export const LIVE_REFETCH_MS = 20_000; // okupansi ringkasan + per zona (card bertanda "Live")
+export const DETECTION_REFETCH_MS = 8_000; // riwayat deteksi / pelanggaran terbaru

@@ -71,7 +71,7 @@ export function AppShell({ children }: AppShellProps) {
 
       {/* Konten utama */}
       <main className="min-w-0 flex-1 bg-card lg:rounded-2xl lg:border">
-        <div className="p-4 sm:p-6 lg:p-7">{children}</div>
+        <div className="p-4 sm:p-5 lg:p-6">{children}</div>
       </main>
     </div>
   );

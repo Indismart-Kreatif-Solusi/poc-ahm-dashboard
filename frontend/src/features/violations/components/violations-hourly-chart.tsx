@@ -1,6 +1,7 @@
 "use client";
 
 import { ChartColumn } from "lucide-react";
+import { useState } from "react";
 import {
   Bar,
   CartesianGrid,
@@ -16,27 +17,45 @@ import {
 } from "recharts";
 
 import { DashboardCard } from "@/components/shared/dashboard-card";
-import { useCardExpand } from "@/components/shared/expandable-card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useViolationsHourly } from "@/features/violations/hooks/use-violations-hourly";
-import type { ViolationHourly } from "@/features/violations/types";
+import { PeriodSelect } from "@/features/dashboard/components/period-select";
+import { useDashboardParams } from "@/features/dashboard/hooks/use-dashboard-params";
+import { useViolationsTimeseries } from "@/features/violations/hooks/use-violations-timeseries";
+import type { ViolationsTimeseries } from "@/features/violations/types";
 import {
-  formatHour,
-  hourLabel,
+  bucketLabel,
+  formatTopZones,
   isMidnight,
   isNightHour,
   peakOf,
-  summarizeViolations,
+  tickLabel,
   totalOf,
 } from "@/features/violations/utils";
+import type { Granularity, Period } from "@/lib/api";
 import { VIOLATION_SERIES } from "@/lib/chart-colors";
-import { cn } from "@/lib/utils";
 
 const AXIS_TICK = { fontSize: 10, fill: "var(--muted-foreground)" };
+
+// Periode default chart, sesuai Figma ("Hari ini").
+const DEFAULT_PERIOD: Period = "today";
+
+// Granularitas bucket mengikuti periode (kontrak bagian 1): satu hari per jam,
+// rentang lebih panjang per hari.
+const GRANULARITY_BY_PERIOD: Record<Period, Granularity> = {
+  live: "hour",
+  today: "hour",
+  yesterday: "hour",
+  last_7_days: "day",
+  last_30_days: "day",
+  this_month: "day",
+  last_month: "day",
+  custom: "day",
+};
 
 type ChartTooltipProps = {
   active?: boolean;
   label?: string | number;
+  granularity: Granularity;
   payload?: {
     name?: string | number;
     value?: string | number;
@@ -45,14 +64,14 @@ type ChartTooltipProps = {
   }[];
 };
 
-function ChartTooltip({ active, label, payload }: ChartTooltipProps) {
+function ChartTooltip({ active, label, granularity, payload }: ChartTooltipProps) {
   const rows = payload?.filter((item) => item.dataKey !== "peak");
 
   if (!active || !rows?.length) return null;
 
   return (
     <div className="rounded-lg bg-brand-navy px-3 py-2 text-xs text-white shadow-lg">
-      <p className="mb-1 font-semibold">{formatHour(String(label ?? ""))}</p>
+      <p className="mb-1 font-semibold">{bucketLabel(String(label ?? ""), granularity)}</p>
       {rows.map((item) => (
         <div key={item.dataKey} className="flex items-center gap-2">
           <span
@@ -67,41 +86,46 @@ function ChartTooltip({ active, label, payload }: ChartTooltipProps) {
   );
 }
 
-function ViolationsChartBody({ data }: { data: ViolationHourly[] }) {
-  const { expanded } = useCardExpand();
+function ViolationsChartBody({ data }: { data: ViolationsTimeseries }) {
+  const { series, summary, granularity } = data;
+  const hourly = granularity === "hour";
 
   // "total" dipakai untuk angka di atas group, "peak" untuk posisi angka itu
-  const rows = data.map((row) => ({ ...row, total: totalOf(row), peak: peakOf(row) }));
+  const rows = series.map((bucket) => ({
+    ...bucket,
+    total: totalOf(bucket),
+    peak: peakOf(bucket),
+  }));
 
-  const nightRows = data.filter((row) => isNightHour(row.hour));
-  const nightStart = nightRows[0]?.hour;
-  const nightEnd = nightRows[nightRows.length - 1]?.hour;
-  const midnight = data.find((row) => isMidnight(row.hour))?.hour;
-  const currentHour = data[data.length - 1]?.hour; // jam terakhir = jam yang sedang berjalan
-
-  const summary = summarizeViolations(data);
+  const nightRows = hourly ? series.filter((bucket) => isNightHour(bucket.bucket_start)) : [];
+  const nightStart = nightRows[0]?.bucket_start;
+  const nightEnd = nightRows[nightRows.length - 1]?.bucket_start;
+  const midnight = hourly
+    ? series.find((bucket) => isMidnight(bucket.bucket_start))?.bucket_start
+    : undefined;
+  const currentBucket = series[series.length - 1]?.bucket_start; // bucket terakhir = periode berjalan
 
   return (
     <>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
-        {VIOLATION_SERIES.map((series) => (
-          <span key={series.key} className="flex items-center gap-1.5 text-xs">
-            <span className="size-2 rounded-sm" style={{ background: series.color }} />
+        {VIOLATION_SERIES.map((seriesItem) => (
+          <span key={seriesItem.key} className="flex items-center gap-1.5 text-xs">
+            <span className="size-2 rounded-sm" style={{ background: seriesItem.color }} />
             <span className="text-muted-foreground">
-              {series.label} ({data.reduce((sum, row) => sum + row[series.key], 0)})
+              {seriesItem.label} (
+              {series.reduce((sum, bucket) => sum + (bucket.by_type[seriesItem.key] ?? 0), 0)})
             </span>
           </span>
         ))}
       </div>
 
-      {/* Layar sempit: grafik punya lebar minimum dan bisa digeser ke samping, supaya batang dan label tetap terbaca */}
-           <div className={cn(expanded && "flex min-h-0 flex-1")}>
-        <div className={cn("w-full", expanded ? "min-h-64" : "h-56 sm:h-[13.5rem]")}>
+      {/* Grafik: tinggi tetap, mengisi sisa tinggi kartu supaya tidak ada ruang kosong */}
+      <div className="min-h-[13.5rem] w-full flex-1">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart
               data={rows}
-              barCategoryGap="15%"
-              barGap={1}
+              barCategoryGap="18%"
+              barGap={2}
               margin={{ top: 18, right: 4, left: 0, bottom: 0 }}
             >
               {nightStart && nightEnd && (
@@ -119,10 +143,10 @@ function ViolationsChartBody({ data }: { data: ViolationHourly[] }) {
                   }}
                 />
               )}
-              {currentHour && (
+              {currentBucket && (
                 <ReferenceArea
-                  x1={currentHour}
-                  x2={currentHour}
+                  x1={currentBucket}
+                  x2={currentBucket}
                   fill="none"
                   stroke="var(--brand-lavender)"
                   strokeDasharray="3 3"
@@ -145,8 +169,8 @@ function ViolationsChartBody({ data }: { data: ViolationHourly[] }) {
               )}
               {/* Tanpa interval={0}: label yang tidak muat dilewati otomatis */}
               <XAxis
-                dataKey="hour"
-                tickFormatter={hourLabel}
+                dataKey="bucket_start"
+                tickFormatter={(iso: string) => tickLabel(iso, granularity)}
                 tickLine={false}
                 axisLine={false}
                 tick={AXIS_TICK}
@@ -161,18 +185,18 @@ function ViolationsChartBody({ data }: { data: ViolationHourly[] }) {
                 width={24}
               />
               <Tooltip
-                content={<ChartTooltip />}
+                content={<ChartTooltip granularity={granularity} />}
                 cursor={{ fill: "var(--muted)", opacity: 0.5 }}
               />
 
-              {VIOLATION_SERIES.map((series) => (
+              {VIOLATION_SERIES.map((seriesItem) => (
                 <Bar
-                  key={series.key}
-                  dataKey={series.key}
-                  name={series.label}
-                  fill={series.color}
-                  maxBarSize={expanded ? 20 : 8}
-                  radius={expanded ? [4, 4, 0, 0] : [2, 2, 0, 0]}
+                  key={seriesItem.key}
+                  dataKey={`by_type.${seriesItem.key}`}
+                  name={seriesItem.label}
+                  fill={seriesItem.color}
+                  maxBarSize={11}
+                  radius={[3, 3, 0, 0]}
                 />
               ))}
 
@@ -196,37 +220,44 @@ function ViolationsChartBody({ data }: { data: ViolationHourly[] }) {
               </Line>
             </ComposedChart>
           </ResponsiveContainer>
-        </div>
       </div>
 
       <p className="text-xs text-muted-foreground">
-        {data.length} jam terakhir:{" "}
-        <span className="font-medium text-foreground">{summary.total} pelanggaran</span> (hari ini{" "}
-        {summary.today}) · Puncak{" "}
+        24 jam terakhir:{" "}
+        <span className="font-medium text-foreground">{summary.last_24h_total} pelanggaran</span>{" "}
+        (hari ini {summary.period_total}) · Puncak{" "}
         <span className="font-medium text-foreground">
-          {formatHour(summary.peakHour)} ({summary.peakTotal})
+          {bucketLabel(summary.peak.bucket_start, granularity)} ({summary.peak.count})
         </span>
+        {summary.top_zones.length > 0 && (
+          <> · Terbanyak: {formatTopZones(summary.top_zones)}</>
+        )}
       </p>
     </>
   );
 }
 
 export function ViolationsHourlyChart() {
-  const { data, isError, error } = useViolationsHourly();
+  const [period, setPeriod] = useState<Period>(DEFAULT_PERIOD);
+  const params = useDashboardParams();
+  const { data, isError, error } = useViolationsTimeseries({
+    ...params,
+    period,
+    granularity: GRANULARITY_BY_PERIOD[period],
+  });
 
-  const first = data?.[0];
-  const last = data?.[data.length - 1];
-  const meta =
-    data && first && last
-      ? `(${data.length} jam terakhir · ${formatHour(first.hour)}–${formatHour(last.hour)})`
-      : undefined;
+  const periodSelect = (
+    <PeriodSelect value={period} onChange={setPeriod} label="Pilih periode pelanggaran" />
+  );
 
   return (
     <DashboardCard
       title="Pelanggaran per Jam — Jenis"
       icon={ChartColumn}
-      meta={meta}
+      meta="(granularitas mengikuti periode)"
+      action={periodSelect}
       className="h-full"
+      fillHeight
     >
       {isError && <p className="text-sm text-status-danger">Gagal memuat data: {error?.message}</p>}
       {!data && !isError && <Skeleton className="h-64 w-full" />}

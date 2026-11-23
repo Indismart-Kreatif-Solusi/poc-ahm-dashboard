@@ -28,6 +28,8 @@ export type NavGroup = {
   items: NavItem[];
 };
 
+// Enam menu sesuai Figma revisi. Halaman lain (Riwayat Deteksi, Notifikasi,
+// Kamera CCTV, Laporan) masih ada sebagai rute, tetapi tidak ditampilkan di sidebar.
 export const NAV_GROUPS: NavGroup[] = [
   {
     title: "Overview",
@@ -38,21 +40,12 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/occupancy", label: "Okupansi", icon: Users },
       { href: "/violations", label: "Pelanggaran", icon: Shield, badgeKey: "violations" },
       { href: "/prediction", label: "Prediksi", icon: TrendingUp },
-      { href: "/detection-history", label: "Riwayat Deteksi", icon: History },
-    ],
-  },
-  {
-    title: "Tools",
-    items: [
-      { href: "/notifications", label: "Notifikasi", icon: Bell, badgeKey: "notifications" },
-      { href: "/cctv", label: "Kamera CCTV", icon: Cctv, badgeKey: "cctv" },
-      { href: "/reports", label: "Laporan", icon: FileText },
     ],
   },
 ];
 
+// Footer sidebar hanya "Pengaturan" sesuai Figma.
 export const NAV_FOOTER_ITEMS: NavItem[] = [
-  { href: "/help", label: "Pusat Bantuan", icon: LifeBuoy },
   { href: "/settings", label: "Pengaturan", icon: Settings },
 ];
 
@@ -60,3 +53,18 @@ export const ALL_NAV_ITEMS: NavItem[] = [
   ...NAV_GROUPS.flatMap((group) => group.items),
   ...NAV_FOOTER_ITEMS,
 ];
+
+/**
+ * Halaman yang tidak lagi tampil di sidebar (sesuai Figma revisi), tetapi
+ * URL-nya tetap hidup supaya tautan lama dan tautan langsung tidak 404.
+ */
+export const HIDDEN_NAV_ITEMS: NavItem[] = [
+  { href: "/detection-history", label: "Riwayat Deteksi", icon: History },
+  { href: "/notifications", label: "Notifikasi", icon: Bell },
+  { href: "/cctv", label: "Kamera CCTV", icon: Cctv },
+  { href: "/reports", label: "Laporan", icon: FileText },
+  { href: "/help", label: "Pusat Bantuan", icon: LifeBuoy },
+];
+
+/** Semua rute placeholder yang dilayani `app/(app)/[slug]/page.tsx`. */
+export const PLACEHOLDER_ITEMS: NavItem[] = [...ALL_NAV_ITEMS, ...HIDDEN_NAV_ITEMS];

@@ -6,7 +6,6 @@ import {
   CartesianGrid,
   ComposedChart,
   Line,
-  ReferenceArea,
   ReferenceDot,
   ReferenceLine,
   ResponsiveContainer,
@@ -16,17 +15,30 @@ import {
 } from "recharts";
 
 import { DashboardCard } from "@/components/shared/dashboard-card";
-import { useCardExpand } from "@/components/shared/expandable-card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useOccupancyPrediction } from "@/features/prediction/hooks/use-occupancy-prediction";
-import type { OccupancyPrediction, PredictionPoint } from "@/features/prediction/types";
+import { useDashboardParams } from "@/features/dashboard/hooks/use-dashboard-params";
+import { usePredictionsSummary } from "@/features/prediction/hooks/use-predictions-summary";
+import { usePredictionsTimeseries } from "@/features/prediction/hooks/use-predictions-timeseries";
+import type { PredictionsSummary, PredictionsTimeseries } from "@/features/prediction/types";
 import { hourTick, toMinutes } from "@/features/prediction/utils";
+import type { Period } from "@/lib/api";
 import { PREDICTION_SERIES } from "@/lib/chart-colors";
-import { formatNumber } from "@/lib/format";
+import { formatClock, formatNumber } from "@/lib/format";
 
 const AXIS_TICK = { fontSize: 10, fill: "var(--muted-foreground)" };
 
-type ChartPoint = PredictionPoint & { minutes: number };
+// Prediksi selalu untuk hari berjalan; header tidak punya dropdown (Figma).
+const PERIOD: Period = "today";
+
+type ChartPoint = {
+  bucket_start: string;
+  time: string;
+  minutes: number;
+  actual: number | null;
+  predicted: number | null;
+  lower: number | null;
+  upper: number | null;
+};
 
 type PredictionTooltipProps = {
   active?: boolean;
@@ -38,7 +50,9 @@ type PredictionTooltipProps = {
 };
 
 function PredictionTooltip({ active, payload }: PredictionTooltipProps) {
-  const rows = payload?.filter((item) => item.value !== null && item.value !== undefined);
+  const rows = payload?.filter(
+    (item) => item.value !== null && item.value !== undefined && item.dataKey !== "upper",
+  );
 
   if (!active || !rows?.length) return null;
 
@@ -93,21 +107,25 @@ function PointLabel({ viewBox, text, anchor }: PointLabelProps) {
   );
 }
 
-function PredictionChartBody({ data }: { data: OccupancyPrediction }) {
-  const { expanded } = useCardExpand();  
-  const rows: ChartPoint[] = data.points.map((point) => ({
-    ...point,
-    minutes: toMinutes(point.time),
-  }));
+type PredictionChartBodyProps = {
+  timeseries: PredictionsTimeseries;
+  summary: PredictionsSummary;
+};
+
+function PredictionChartBody({ timeseries, summary }: PredictionChartBodyProps) {
+  const rows: ChartPoint[] = timeseries.series.map((point) => {
+    const time = formatClock(point.bucket_start);
+
+    return { ...point, time, minutes: toMinutes(time) };
+  });
 
   const start = rows[0]?.minutes ?? 0;
   const end = rows[rows.length - 1]?.minutes ?? 0;
-  const nowMinutes = toMinutes(data.now.time);
-  const peakMinutes = toMinutes(data.peakTime);
-  const peakPercent = Math.round((data.peakCount / data.capacity) * 100);
+  const nowMinutes = toMinutes(formatClock(timeseries.now.at));
+  const peakMinutes = toMinutes(formatClock(summary.predicted_peak.at));
 
   // Sumbu Y: kelipatan 1.000 di atas kapasitas
-  const yMax = Math.ceil((data.capacity * 1.1) / 1000) * 1000;
+  const yMax = Math.ceil((timeseries.capacity * 1.1) / 1000) * 1000;
   const yTicks = Array.from({ length: yMax / 1000 + 1 }, (_, index) => index * 1000);
 
   // Sumbu X: label tiap 3 jam, mulai dari kelipatan 3 pertama
@@ -119,22 +137,16 @@ function PredictionChartBody({ data }: { data: OccupancyPrediction }) {
   return (
     <>
       <p className="text-sm font-semibold text-brand-ungu">
-        Puncak diperkirakan {data.peakTime} · {formatNumber(data.peakCount)} orang ({peakPercent}%
-        kapasitas)
+        Puncak diperkirakan {formatClock(summary.predicted_peak.at)} ·{" "}
+        {formatNumber(summary.predicted_peak.count)} orang (
+        {summary.predicted_peak.utilization_pct}% kapasitas)
       </p>
 
-        <div className={expanded ? "min-h-0 flex-1" : "h-56 sm:h-[13.5rem]"}>
-            
+      {/* min-h + flex-1: grafik ikut memanjang mengisi kartu, jadi tidak ada
+          ruang putih sisa di bawah saat kartu sebelahnya lebih tinggi */}
+      <div className="min-h-[13.5rem] flex-1">
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={rows} margin={{ top: 22, right: 14, left: 0, bottom: 0 }}>
-            {/* Pita prediksi: dari "Sekarang" sampai ujung grafik */}
-            <ReferenceArea
-              x1={nowMinutes}
-              x2={end}
-              fill="var(--brand-mint)"
-              fillOpacity={0.5}
-              strokeOpacity={0}
-            />
             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
             <XAxis
               dataKey="minutes"
@@ -156,11 +168,11 @@ function PredictionChartBody({ data }: { data: OccupancyPrediction }) {
               width={44}
             />
             <ReferenceLine
-              y={data.capacity}
+              y={timeseries.capacity}
               stroke="var(--status-danger)"
               strokeDasharray="4 3"
               label={{
-                value: `Kapasitas ${formatNumber(data.capacity)}`,
+                value: `Kapasitas ${formatNumber(timeseries.capacity)}`,
                 position: "insideTopLeft",
                 fontSize: 10,
                 fill: "var(--status-danger)",
@@ -177,7 +189,7 @@ function PredictionChartBody({ data }: { data: OccupancyPrediction }) {
               dataKey="actual"
               type="monotone"
               stroke={PREDICTION_SERIES.actual.color}
-              strokeWidth={expanded ? 3 : 2}
+              strokeWidth={2}
               fill={PREDICTION_SERIES.actual.color}
               fillOpacity={0.1}
               dot={false}
@@ -187,7 +199,7 @@ function PredictionChartBody({ data }: { data: OccupancyPrediction }) {
               dataKey="predicted"
               type="monotone"
               stroke={PREDICTION_SERIES.predicted.color}
-              strokeWidth={expanded ? 3 : 2}
+              strokeWidth={2}
               strokeDasharray="5 4"
               dot={false}
               activeDot={{ r: 3 }}
@@ -195,25 +207,25 @@ function PredictionChartBody({ data }: { data: OccupancyPrediction }) {
 
             <ReferenceDot
               x={nowMinutes}
-              y={data.now.count}
-              r={expanded ? 6 : 4}
+              y={timeseries.now.actual}
+              r={4}
               fill="var(--brand-ungu)"
               stroke="var(--card)"
               strokeWidth={2}
               label={
-                <PointLabel text={`Sekarang ${formatNumber(data.now.count)}`} anchor="end" />
+                <PointLabel text={`Sekarang ${formatNumber(timeseries.now.actual)}`} anchor="end" />
               }
             />
             <ReferenceDot
               x={peakMinutes}
-              y={data.peakCount}
-              r={expanded ? 6 : 4}
+              y={summary.predicted_peak.count}
+              r={4}
               fill="var(--brand-teal)"
               stroke="var(--card)"
               strokeWidth={2}
               label={
                 <PointLabel
-                  text={`${data.peakTime} · ${formatNumber(data.peakCount)}`}
+                  text={`${formatClock(summary.predicted_peak.at)} · ${formatNumber(summary.predicted_peak.count)}`}
                   anchor="middle"
                 />
               }
@@ -222,6 +234,7 @@ function PredictionChartBody({ data }: { data: OccupancyPrediction }) {
         </ResponsiveContainer>
       </div>
 
+      {/* Legend sesuai Figma: hanya dua seri, tanpa rentang prediksi/kapasitas */}
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         {Object.values(PREDICTION_SERIES).map((series) => (
           <span key={series.label} className="flex items-center gap-1.5 text-xs">
@@ -235,15 +248,35 @@ function PredictionChartBody({ data }: { data: OccupancyPrediction }) {
 }
 
 export function OccupancyPredictionCard() {
-  const { data, isError, error } = useOccupancyPrediction();
+  const params = useDashboardParams();
+  const summary = usePredictionsSummary({ ...params, period: PERIOD });
+  const timeseries = usePredictionsTimeseries({ ...params, period: PERIOD });
 
-  const meta = data ? `(akurasi 7 hari ${data.accuracy}%)` : undefined;
+  const isError = summary.isError || timeseries.isError;
+  const error = summary.error ?? timeseries.error;
+
+  // Header Figma: "(akurasi 7 hari 93%)". Angka ini opsional dari backend —
+  // selama belum dikirim, cukup tampilkan periode agar tidak mengarang angka.
+  const accuracy = summary.data?.accuracy_pct;
+  const accuracyDays = summary.data?.accuracy_window_days ?? 7;
+  const meta =
+    accuracy === null || accuracy === undefined
+      ? "(hari ini)"
+      : `(akurasi ${accuracyDays} hari ${accuracy}%)`;
 
   return (
-    <DashboardCard title="Prediksi Okupansi" icon={TrendingUp} meta={meta} className="h-full">
+    <DashboardCard
+      title="Prediksi Okupansi"
+      icon={TrendingUp}
+      meta={meta}
+      className="h-full"
+      fillHeight
+    >
       {isError && <p className="text-sm text-status-danger">Gagal memuat data: {error?.message}</p>}
-      {!data && !isError && <Skeleton className="h-64 w-full" />}
-      {data && <PredictionChartBody data={data} />}
+      {!isError && !(summary.data && timeseries.data) && <Skeleton className="h-64 w-full" />}
+      {summary.data && timeseries.data && (
+        <PredictionChartBody timeseries={timeseries.data} summary={summary.data} />
+      )}
     </DashboardCard>
   );
 }

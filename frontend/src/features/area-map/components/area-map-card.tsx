@@ -5,97 +5,141 @@ import Image from "next/image";
 import { useState } from "react";
 
 import { DashboardCard } from "@/components/shared/dashboard-card";
-import { useCardExpand } from "@/components/shared/expandable-card";
+import { LiveSelect, type LiveMode } from "@/components/shared/live-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAreaMap } from "@/features/area-map/hooks/use-area-map";
-import type { AreaZone } from "@/features/area-map/types";
-import { getRiskLevel, RISK_COLOR, RISK_PERCENT_CLASS } from "@/features/area-map/utils";
+import type { AreaMapData, AreaZone, RiskThresholds } from "@/features/area-map/types";
+import {
+  asRectangle,
+  centroidPercent,
+  getRiskLevel,
+  RISK_COLOR,
+  RISK_PERCENT_CLASS,
+} from "@/features/area-map/utils";
 import { formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const FLOORPLAN_SRC = "/images/floorplan-basement-p1.jpg";
 
+// Sudut kotak zona di dalam SVG (satuan viewBox denah), kira-kira 3 px saat denah 288 px.
+const ZONE_RADIUS = 12;
+
 type ZoneHoverProps = {
   zones: AreaZone[];
+  thresholds: RiskThresholds;
   activeId: number | null;
   onActiveChange: (id: number | null) => void;
-  expanded: boolean;
 };
 
-function NumberBadge({ zone, className }: { zone: AreaZone; className?: string }) {
+/** Badge nomor zona di tengah bentuk denah. */
+function NumberBadge({ zone, thresholds }: { zone: AreaZone; thresholds: RiskThresholds }) {
   return (
     <span
-      className={cn(
-        "flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] leading-none font-semibold text-white",
-        className,
-      )}
-      style={{ background: RISK_COLOR[getRiskLevel(zone.percent)] }}
+      className="flex size-4 shrink-0 items-center justify-center rounded-full text-[9px] leading-none font-semibold text-white"
+      style={{ background: RISK_COLOR[getRiskLevel(zone.percent, thresholds)] }}
     >
       {zone.id}
     </span>
   );
 }
 
-function FloorPlan({ zones, activeId, onActiveChange, expanded }: ZoneHoverProps) {
+type FloorPlanProps = ZoneHoverProps & { floorPlan: AreaMapData["floorPlan"] };
+
+/**
+ * Denah + overlay zona.
+ *
+ * Zona digambar sebagai SVG memakai polygon dari kontrak (`shape.points`), bukan
+ * kotak hasil perkiraan. Polygon yang berupa persegi panjang digambar sebagai
+ * `<rect>` agar sudutnya membulat seperti Figma; bentuk lain tetap `<polygon>`.
+ * Badge nomor sengaja tetap HTML supaya ukurannya tidak ikut membesar di layar lebar.
+ */
+function FloorPlan({ zones, thresholds, activeId, onActiveChange, floorPlan }: FloorPlanProps) {
   return (
     <div
       className={cn(
-        // aspect-[286/261]: rasio kotak denah di Figma, dipakai sebagai tinggi minimum
-        "relative aspect-[286/261] overflow-hidden rounded-lg border bg-white",
-        expanded
-          ? "w-full lg:h-[calc(var(--expanded-card-h)_-_7rem)] lg:min-h-72 lg:w-auto"
-          : // sm ke atas: kotak meregang sampai dasar kartu seperti Figma
-            "w-full sm:self-stretch",
+        "relative w-full max-w-[18rem] self-center overflow-hidden rounded-lg border bg-white",
+        "justify-self-center sm:justify-self-start",
       )}
+      style={{ aspectRatio: `${floorPlan.width} / ${floorPlan.height}` }}
     >
-      {/* Gambar mengisi penuh kotak, jadi kotak zona (persen) selalu pas di atas denah */}
+      {/* Gambar mengisi penuh kotak, jadi koordinat zona (persen) selalu pas di atas denah */}
       <Image
         src={FLOORPLAN_SRC}
         alt="Denah parkir Basement P1"
         fill
-        sizes="(min-width: 1536px) 320px, (min-width: 640px) 50vw, 100vw"
+        sizes="(min-width: 640px) 288px, 90vw"
         draggable={false}
         loading="eager"
         className="object-fill select-none"
       />
 
-      {/* Satu kotak per zona (posisi dalam persen). Badge di dalamnya otomatis di tengah. */}
+      <svg
+        viewBox={`0 0 ${floorPlan.width} ${floorPlan.height}`}
+        aria-hidden
+        className="absolute inset-0 size-full"
+      >
+        {zones.map((zone) => {
+          const color = RISK_COLOR[getRiskLevel(zone.percent, thresholds)];
+          const active = activeId === zone.id;
+          const rect = asRectangle(zone.points);
+
+          const shape = {
+            fill: color,
+            fillOpacity: active ? 0.3 : 0.15,
+            stroke: color,
+            strokeWidth: active ? 2 : 1,
+            vectorEffect: "non-scaling-stroke" as const,
+            className: "cursor-pointer transition-[fill-opacity]",
+            onMouseEnter: () => onActiveChange(zone.id),
+            onMouseLeave: () => onActiveChange(null),
+            onClick: () => onActiveChange(zone.id),
+          };
+
+          return rect ? (
+            <rect
+              key={zone.id}
+              x={rect.x * floorPlan.width}
+              y={rect.y * floorPlan.height}
+              width={rect.width * floorPlan.width}
+              height={rect.height * floorPlan.height}
+              rx={ZONE_RADIUS}
+              {...shape}
+            >
+              <title>{`${zone.name} · ${zone.percent}%`}</title>
+            </rect>
+          ) : (
+            <polygon
+              key={zone.id}
+              points={zone.points
+                .map(([x, y]) => `${x * floorPlan.width},${y * floorPlan.height}`)
+                .join(" ")}
+              {...shape}
+            >
+              <title>{`${zone.name} · ${zone.percent}%`}</title>
+            </polygon>
+          );
+        })}
+      </svg>
+
+      {/* Badge nomor di titik tengah tiap zona */}
       {zones.map((zone) => {
-        const color = RISK_COLOR[getRiskLevel(zone.percent)];
-        const active = activeId === zone.id;
+        const center = centroidPercent(zone.points);
 
         return (
-          <div
+          <span
             key={zone.id}
-            title={`${zone.name} · ${zone.percent}%`}
-            onMouseEnter={() => onActiveChange(zone.id)}
-            onMouseLeave={() => onActiveChange(null)}
-            className="absolute flex cursor-pointer items-center justify-center rounded-[3px] border-solid transition-colors"
-            style={{
-              left: `${zone.bounds.x}%`,
-              top: `${zone.bounds.y}%`,
-              width: `${zone.bounds.width}%`,
-              height: `${zone.bounds.height}%`,
-              borderColor: color,
-              borderWidth: active ? 2 : 1,
-              backgroundColor: `color-mix(in srgb, ${color} ${active ? 35 : 18}%, transparent)`,
-            }}
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+            style={{ left: `${center.x}%`, top: `${center.y}%` }}
           >
-            <NumberBadge
-              zone={zone}
-              className={cn(
-                "shadow-sm ring-2 ring-white",
-                expanded ? "size-6 text-xs" : "size-4 text-[9px]",
-              )}
-            />
-          </div>
+            <NumberBadge zone={zone} thresholds={thresholds} />
+          </span>
         );
       })}
     </div>
   );
 }
 
-function ZoneList({ zones, activeId, onActiveChange, expanded }: ZoneHoverProps) {
+function ZoneList({ zones, thresholds, activeId, onActiveChange }: ZoneHoverProps) {
   return (
     <div className="flex min-w-0 flex-col">
       <div className="mb-1 flex items-center justify-between px-1.5 text-xs text-muted-foreground">
@@ -104,9 +148,9 @@ function ZoneList({ zones, activeId, onActiveChange, expanded }: ZoneHoverProps)
       </div>
 
       {/* justify-between: baris tersebar rata dari atas sampai dasar, mengikuti tinggi denah */}
-      <ul className={cn("flex flex-1 flex-col", expanded ? "justify-around" : "justify-between")}>
+      <ul className="flex flex-1 flex-col justify-between">
         {zones.map((zone) => {
-          const level = getRiskLevel(zone.percent);
+          const level = getRiskLevel(zone.percent, thresholds);
 
           return (
             <li
@@ -114,12 +158,11 @@ function ZoneList({ zones, activeId, onActiveChange, expanded }: ZoneHoverProps)
               onMouseEnter={() => onActiveChange(zone.id)}
               onMouseLeave={() => onActiveChange(null)}
               className={cn(
-                "flex items-center rounded-md px-1.5 transition-colors",
-                expanded ? "gap-3 py-3" : "gap-2 py-1.5",
+                "flex items-center gap-2 rounded-md px-1.5 py-1.5 transition-colors",
                 activeId === zone.id && "bg-muted",
               )}
             >
-              <NumberBadge zone={zone} className={expanded ? "size-6 text-xs" : undefined} />
+              <NumberBadge zone={zone} thresholds={thresholds} />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-semibold text-brand-navy">{zone.name}</p>
                 <p className="text-xs text-muted-foreground tabular-nums">
@@ -129,7 +172,6 @@ function ZoneList({ zones, activeId, onActiveChange, expanded }: ZoneHoverProps)
               <span
                 className={cn(
                   "shrink-0 text-xs font-semibold tabular-nums",
-                  expanded && "text-base",
                   RISK_PERCENT_CLASS[level],
                 )}
               >
@@ -143,43 +185,43 @@ function ZoneList({ zones, activeId, onActiveChange, expanded }: ZoneHoverProps)
   );
 }
 
-function AreaMapBody({ zones }: { zones: AreaZone[] }) {
+function AreaMapBody({ data }: { data: AreaMapData }) {
   const [activeId, setActiveId] = useState<number | null>(null);
-  const { expanded } = useCardExpand();
 
-  const shared = { zones, activeId, onActiveChange: setActiveId, expanded };
+  const shared = {
+    zones: data.zones,
+    thresholds: data.thresholds,
+    activeId,
+    onActiveChange: setActiveId,
+  };
 
   return (
-    <div
-      className={cn(
-        "grid grid-cols-1",
-        expanded
-          ? "flex-1 items-center gap-6 lg:grid-cols-[auto_minmax(0,26rem)] lg:justify-center lg:gap-10"
-          : "flex-1 gap-4 sm:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]",
-      )}
-    >
-      <FloorPlan {...shared} />
+    <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 sm:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+      <FloorPlan {...shared} floorPlan={data.floorPlan} />
       <ZoneList {...shared} />
     </div>
   );
 }
 
 export function AreaMapCard() {
-  const { data, isError, error } = useAreaMap();
+  const [mode, setMode] = useState<LiveMode>("live");
+  const { data, isError, error } = useAreaMap({ live: mode === "live" });
 
-  const meta = data ? `(${data.floor} · live)` : undefined;
+  // Keterangan mengikuti Figma: "(Basement P1 · Live)".
+  const meta = data ? `(${data.floor} · ${mode === "live" ? "Live" : "Jeda"})` : undefined;
 
   return (
     <DashboardCard
       title="Peta Area — Kepadatan"
       icon={MapIcon}
       meta={meta}
+      action={<LiveSelect value={mode} onChange={setMode} />}
       className="h-full"
       fillHeight
     >
       {isError && <p className="text-sm text-status-danger">Gagal memuat data: {error?.message}</p>}
       {!data && !isError && <Skeleton className="h-64 w-full" />}
-      {data && <AreaMapBody zones={data.zones} />}
+      {data && <AreaMapBody data={data} />}
     </DashboardCard>
   );
 }

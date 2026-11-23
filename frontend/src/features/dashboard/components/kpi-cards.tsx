@@ -1,14 +1,18 @@
 "use client";
 
-import { ExpandableCard, useExpandedCardId } from "@/components/shared/expandable-card";
+import { useState } from "react";
+
 import { Skeleton } from "@/components/ui/skeleton";
 import { LivePeopleKpiCard } from "@/features/dashboard/components/live-people-kpi-card";
 import { OccupancyKpiCard } from "@/features/dashboard/components/occupancy-kpi-card";
 import { ViolationsKpiCard } from "@/features/dashboard/components/violations-kpi-card";
-import { useDashboardSummary } from "@/features/dashboard/hooks/use-dashboard-summary";
-
-// Semua id kartu KPI diawali "kpi"
-export const isKpiCardId = (id: string | null) => id?.startsWith("kpi") ?? false;
+import { useDashboardParams } from "@/features/dashboard/hooks/use-dashboard-params";
+import { useOccupancySummary } from "@/features/occupancy/hooks/use-occupancy-summary";
+import { useOccupancyTimeseries } from "@/features/occupancy/hooks/use-occupancy-timeseries";
+import { useViolationsSummary } from "@/features/violations/hooks/use-violations-summary";
+import { useViolationsTimeseries } from "@/features/violations/hooks/use-violations-timeseries";
+import type { Period } from "@/lib/api";
+import { formatClock } from "@/lib/format";
 
 function SummaryFallback({ isError }: { isError: boolean }) {
   if (isError) {
@@ -18,40 +22,55 @@ function SummaryFallback({ isError }: { isError: boolean }) {
   return <Skeleton className="h-36 rounded-xl" />;
 }
 
-// Dipisah supaya bisa dipakai di baris KPI maupun di mode diperbesar
 export function OccupancyKpi() {
-  const { data, isError } = useDashboardSummary();
+  const params = useDashboardParams();
+  const { data, isError } = useOccupancySummary(params);
+  const { data: timeseries } = useOccupancyTimeseries({ ...params, granularity: "15m" });
 
   if (!data) return <SummaryFallback isError={isError} />;
 
-  return <OccupancyKpiCard data={data.occupancy} />;
+  const startTime = timeseries?.series[0]?.bucket_start;
+
+  return (
+    <OccupancyKpiCard
+      data={data}
+      startTime={startTime ? formatClock(startTime) : undefined}
+    />
+  );
 }
 
 export function ViolationsKpi() {
-  const { data, isError } = useDashboardSummary();
+  const params = useDashboardParams();
+  const [period, setPeriod] = useState<Period>("today");
+  const { data, isError } = useViolationsSummary({ ...params, period });
+  const { data: timeseries } = useViolationsTimeseries({
+    ...params,
+    period,
+    // Sparkline tetap per jam untuk periode harian; periode panjang per hari.
+    granularity: period === "today" ? "hour" : "day",
+  });
 
   if (!data) return <SummaryFallback isError={isError} />;
 
-  return <ViolationsKpiCard data={data.violations} />;
+  return (
+    <ViolationsKpiCard
+      data={data}
+      series={timeseries?.series.map((bucket) => bucket.total)}
+      period={period}
+      onPeriodChange={setPeriod}
+    />
+  );
 }
 
 export function KpiCards() {
-  const expandedId = useExpandedCardId();
-
-  // Saat salah satu kartu KPI diperbesar, baris ini disembunyikan (kartunya tampil di bawah filter)
-  if (isKpiCardId(expandedId)) return null;
-
   return (
-    <section aria-label="Ringkasan KPI" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-      <ExpandableCard id="kpiOccupancy">
-        <OccupancyKpi />
-      </ExpandableCard>
-      <ExpandableCard id="kpiLivePeople">
-        <LivePeopleKpiCard />
-      </ExpandableCard>
-      <ExpandableCard id="kpiViolations">
+    <section aria-label="Ringkasan KPI" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <OccupancyKpi />
+      <LivePeopleKpiCard />
+      {/* Kartu ketiga melebar penuh saat baris KPI baru terbagi dua (sm–xl) */}
+      <div className="sm:col-span-2 xl:col-span-1">
         <ViolationsKpi />
-      </ExpandableCard>
+      </div>
     </section>
   );
 }

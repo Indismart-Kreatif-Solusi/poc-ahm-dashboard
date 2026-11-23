@@ -93,54 +93,6 @@
 }
 
 
-/* ===== Animasi perbesar kartu (View Transitions) ===== */
-::view-transition-group(*) {
-  animation-duration: 320ms;
-  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation: none !important;
-  }
-}
-
-/* ===== Kartu diperbesar: tinggi, teks, dan elemen kecil ikut membesar ===== */
-.card-expanded {
-  /* --expanded-offset diatur dashboard-widgets (tinggi header + KPI + filter di atas kartu) */
-  --expanded-card-h: max(30rem, calc(100dvh - var(--expanded-offset, 21rem)));
-  height: var(--expanded-card-h);
-}
-
-.card-expanded .text-xs {
-  font-size: 0.875rem;
-  line-height: 1.35rem;
-}
-.card-expanded .text-sm {
-  font-size: 1.0625rem;
-  line-height: 1.5rem;
-}
-.card-expanded .text-xl {
-  font-size: 2rem;
-  line-height: 2.5rem;
-}
-.card-expanded .text-2xl {
-  font-size: 3rem;
-  line-height: 1;
-}
-
-/* Teks di dalam grafik (sumbu, label angka, "Sekarang", dll) */
-.card-expanded svg text {
-  font-size: 0.8125rem;
-}
-
-/* Progress bar okupansi */
-.card-expanded [role="progressbar"] {
-  height: 0.875rem;
-}
-
 /* ===== Layar kecil (< 640px): teks dinaikkan supaya terbaca ===== */
 @media (max-width: 639px) {
   .text-xs {

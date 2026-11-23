@@ -3,7 +3,6 @@
 import { Activity } from "lucide-react";
 
 import { DashboardCard } from "@/components/shared/dashboard-card";
-import { useCardExpand } from "@/components/shared/expandable-card";
 import {
   Select,
   SelectContent,
@@ -12,22 +11,27 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useAreaMap } from "@/features/area-map/hooks/use-area-map";
 import { useAreaFilter } from "@/features/dashboard/components/area-filter-provider";
 import { MiniBars } from "@/features/dashboard/components/mini-bars";
 import { TrendText } from "@/features/dashboard/components/trend-text";
 import { ALL_AREAS_LABEL } from "@/features/dashboard/constants";
-import { useLivePeople } from "@/features/dashboard/hooks/use-live-people";
-import { formatDecimal, formatNumber } from "@/lib/format";
-import { cn } from "@/lib/utils";
+import { useOccupancySummary } from "@/features/occupancy/hooks/use-occupancy-summary";
+import { useOccupancyTimeseries } from "@/features/occupancy/hooks/use-occupancy-timeseries";
+import { useZones } from "@/features/zones/hooks/use-zones";
+import { formatClock, formatDecimal, formatNumber } from "@/lib/format";
 
 const ALL_VALUE = "all";
+const TREND_WINDOW_MINUTES = 15; // sesuai nama field change_15m_pct
 
 export function LivePeopleKpiCard() {
   const { areaId, setAreaId } = useAreaFilter();
-  const { data, isError } = useLivePeople(areaId);
-  const { data: areaMap } = useAreaMap();
-  const { expanded } = useCardExpand();
+  const params = { zoneId: areaId };
+  const summary = useOccupancySummary(params);
+  const timeseries = useOccupancyTimeseries({ ...params, granularity: "15m" as const });
+  const { data: zones } = useZones();
+
+  const data = summary.data;
+  const isError = summary.isError || timeseries.isError;
 
   const areaSelect = (
     <Select
@@ -39,7 +43,7 @@ export function LivePeopleKpiCard() {
       </SelectTrigger>
       <SelectContent position="popper" align="end">
         <SelectItem value={ALL_VALUE}>{ALL_AREAS_LABEL}</SelectItem>
-        {areaMap?.zones.map((zone) => (
+        {zones?.map((zone) => (
           <SelectItem key={zone.id} value={String(zone.id)}>
             {zone.name}
           </SelectItem>
@@ -49,7 +53,7 @@ export function LivePeopleKpiCard() {
   );
 
   return (
-    <DashboardCard title="Live People Count" icon={Activity} action={areaSelect} centerContent>
+    <DashboardCard title="Live People Count" icon={Activity} action={areaSelect}>
       {isError && <p className="text-sm text-status-danger">Gagal memuat data live count.</p>}
       {!data && !isError && <Skeleton className="h-20 w-full" />}
 
@@ -58,23 +62,26 @@ export function LivePeopleKpiCard() {
           <div className="flex items-end justify-between gap-4">
             <div>
               <p className="text-2xl font-semibold text-brand-navy tabular-nums">
-                {formatNumber(data.count)}
+                {formatNumber(data.current_count)}
               </p>
               <TrendText
-                value={data.trendPercent}
-                className={`mt-1 ${data.trendPercent >= 0 ? "text-brand-teal" : "text-muted-foreground"}`}
+                value={data.change_15m_pct}
+                className={`mt-1 ${data.change_15m_pct >= 0 ? "text-brand-teal" : "text-muted-foreground"}`}
               >
-                {formatDecimal(Math.abs(data.trendPercent))}% ({data.trendWindowMinutes} mnt)
+                {formatDecimal(Math.abs(data.change_15m_pct))}% ({TREND_WINDOW_MINUTES} mnt)
               </TrendText>
             </div>
-            <MiniBars
-              values={data.series}
-              className={cn("h-12 w-32 shrink-0", expanded && "h-28 w-72")}
-            />
+            {timeseries.data && timeseries.data.series.length > 0 && (
+              // Batang lebih tinggi dari teks "Puncak hari ini" di bawahnya, sesuai Figma
+              <MiniBars
+                values={timeseries.data.series.map((point) => point.occupancy)}
+                className="h-16 w-36 shrink-0"
+              />
+            )}
           </div>
 
           <p className="text-xs text-muted-foreground">
-            Puncak hari ini {formatNumber(data.peakCount)} orang · {data.peakTime}
+            Puncak hari ini {formatNumber(data.peak.count)} orang · {formatClock(data.peak.at)}
           </p>
         </>
       )}
