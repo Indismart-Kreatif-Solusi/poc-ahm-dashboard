@@ -13,7 +13,6 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
           queries: {
             staleTime: QUERY_CONFIG.staleTime,
             retry: QUERY_CONFIG.retry,
-            refetchInterval: QUERY_CONFIG.refetchInterval,
             refetchOnWindowFocus: false,
           },
         },

@@ -1,0 +1,13 @@
+{
+  "success": true,
+  "data": {
+    "app_name": "AHM Safety",
+    "app_subtitle": "Command Center",
+    "header": {
+      "title": "Laporan Keselamatan & Okupansi",
+      "description": "Pantau okupansi area, pelanggaran safe zone, dan prediksi kepadatan secara real-time.",
+      "updated_at": "2026-11-16T16:35:00+07:00"
+    },
+    "team": [{ "initials": "ND" }, { "initials": "DP" }, { "initials": "SN" }, { "initials": "FH" }]
+  }
+}

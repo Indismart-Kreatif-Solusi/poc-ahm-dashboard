@@ -1,0 +1,12 @@
+{
+  "success": true,
+  "data": {
+    "group_by": "type",
+    "total": 19,
+    "items": [
+      { "key": "restricted_zone", "label": "Masuk zona terlarang", "count": 11, "pct": 57.9 },
+      { "key": "safety_line", "label": "Lewat batas aman", "count": 8, "pct": 42.1 },
+      { "key": "no_ppe", "label": "Tanpa APD", "count": 0, "pct": 0 }
+    ]
+  }
+}

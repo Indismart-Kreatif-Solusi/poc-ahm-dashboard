@@ -47,11 +47,11 @@ Buka http://localhost:3000.
 
 ## Environment Variable
 
-| Nama                   | Keterangan      | Contoh                      |
-| ---------------------- | --------------- | --------------------------- |
-| `NEXT_PUBLIC_API_URL`  | URL backend API | `http://localhost:8000/api` |
-| `NEXT_PUBLIC_APP_NAME` | Nama aplikasi   | `AHM Safety Dashboard`      |
-| `NEXT_PUBLIC_USE_MOCK` | `true` = data dummy, `false` = API asli | `true` |
+| Nama                   | Keterangan                              | Contoh                      |
+| ---------------------- | --------------------------------------- | --------------------------- |
+| `NEXT_PUBLIC_API_URL`  | URL backend API                         | `http://localhost:8000/api` |
+| `NEXT_PUBLIC_APP_NAME` | Nama aplikasi                           | `AHM Safety Dashboard`      |
+| `NEXT_PUBLIC_USE_MOCK` | `true` = data dummy, `false` = API asli | `true`                      |
 
 ## Struktur Folder
 
@@ -84,6 +84,7 @@ src/
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/shared/status-badge";
 ```
+
 ## Data Layer
 
 - **API client**: `src/lib/api-client.ts` (axios, base URL dari `NEXT_PUBLIC_API_URL`, error dibungkus `ApiError`)
