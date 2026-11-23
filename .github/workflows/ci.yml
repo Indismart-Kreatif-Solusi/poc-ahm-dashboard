@@ -2,7 +2,9 @@ name: CI/CD Pipeline - POC AHM Dashboard
 
 on:
   push:
-    branches: [feature/ci-cd-pipeline]
+    branches: [develop, main, feature/ci-cd-pipeline]
+  pull_request:
+    branches: [develop, main]
   workflow_dispatch:
 
 concurrency:
@@ -19,7 +21,7 @@ env:
 
 jobs:
   # =========================================================================
-  # STAGE 1: SHIFT-LEFT SECURITY SCANNING (GitHub-hosted agar hemat CPU VPS)
+  # STAGE 1: SHIFT-LEFT SECURITY SCANNING
   # =========================================================================
   security-scan:
     name: Shift-Left Security Scan
@@ -134,6 +136,10 @@ jobs:
           docker build --no-cache -t poc-ahm-backend:ci-${{ github.sha }} .
           docker rmi poc-ahm-backend:ci-${{ github.sha }}
 
+      - name: Prune Docker Build Cache
+        if: always()
+        run: docker builder prune --keep-storage=2GB -f
+
   # =========================================================================
   # STAGE 3B: FRONTEND CI (Self-Hosted VPS Runner - Paralel)
   # =========================================================================
@@ -180,12 +186,16 @@ jobs:
             -t poc-ahm-frontend:ci-${{ github.sha }} .
           docker rmi poc-ahm-frontend:ci-${{ github.sha }}
 
+      - name: Prune Docker Build Cache
+        if: always()
+        run: docker builder prune --keep-storage=2GB -f
+
   # =========================================================================
   # STAGE 4: CONTINUOUS DEPLOYMENT (SKELETON - UNCOMMENT SAAT CD SIAP)
   # =========================================================================
   # deploy-vps:
   #   name: Deploy Directly on VPS Runner
-  #   runs-on: [self-hosted, linux, vps-dev, ahm-dashboard]
+  #   runs-on: [self-hosted, lci-dev-server]
   #   needs: [backend-ci, frontend-ci]
   #   if: always() && (needs.backend-ci.result == 'success' || needs.frontend-ci.result == 'success') && github.ref == 'refs/heads/main'
   #   steps:
