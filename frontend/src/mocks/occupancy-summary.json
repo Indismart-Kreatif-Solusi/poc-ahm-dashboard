@@ -1,0 +1,25 @@
+{
+  "success": true,
+  "data": {
+    "as_of": "2026-11-16T16:35:00+07:00",
+    "current_count": 1248,
+    "capacity": 1800,
+    "utilization_pct": 69.3,
+    "change_15m_pct": 7.4,
+    "peak": { "count": 1262, "at": "2026-11-16T14:10:00+07:00" },
+    "highest_zone": { "id": 1, "name": "Area Tengah", "utilization_pct": 92 },
+    "entries": { "count": 3412, "change_pct_vs_previous": 5.2 },
+    "exits": { "count": 2164 },
+    "zones_over_threshold": {
+      "threshold_pct": 75,
+      "count": 3,
+      "total_zones": 5,
+      "zones": [
+        { "id": 1, "name": "Area Tengah", "utilization_pct": 92 },
+        { "id": 2, "name": "Ramp Masuk", "utilization_pct": 80 },
+        { "id": 3, "name": "Blok Utara", "utilization_pct": 79 }
+      ]
+    },
+    "cameras": { "online": 5, "total": 6 }
+  }
+}

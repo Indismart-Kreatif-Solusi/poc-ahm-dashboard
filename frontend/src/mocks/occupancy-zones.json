@@ -1,0 +1,64 @@
+{
+  "success": true,
+  "data": [
+    {
+      "zone": { "id": 1, "name": "Area Tengah", "type": "parking", "type_label": "Parkir" },
+      "capacity": 450,
+      "current_count": 412,
+      "utilization_pct": 92,
+      "share_of_total_pct": 33.0,
+      "status": "critical",
+      "status_label": "Kritis",
+      "peak": { "count": 438, "at": "2026-11-16T10:40:00+07:00" },
+      "cameras": [
+        { "id": 2, "code": "CAM-02", "status": "online" },
+        { "id": 3, "code": "CAM-03", "status": "online" }
+      ]
+    },
+    {
+      "zone": { "id": 2, "name": "Ramp Masuk", "type": "entry_access", "type_label": "Akses masuk" },
+      "capacity": 120,
+      "current_count": 96,
+      "utilization_pct": 80,
+      "share_of_total_pct": 7.7,
+      "status": "warning",
+      "status_label": "Waspada",
+      "peak": { "count": 110, "at": "2026-11-16T07:20:00+07:00" },
+      "cameras": [{ "id": 1, "code": "CAM-01", "status": "online" }]
+    },
+    {
+      "zone": { "id": 3, "name": "Blok Utara", "type": "parking", "type_label": "Parkir" },
+      "capacity": 340,
+      "current_count": 268,
+      "utilization_pct": 79,
+      "share_of_total_pct": 21.5,
+      "status": "warning",
+      "status_label": "Waspada",
+      "peak": { "count": 296, "at": "2026-11-16T11:15:00+07:00" },
+      "cameras": [{ "id": 4, "code": "CAM-04", "status": "online" }]
+    },
+    {
+      "zone": { "id": 4, "name": "Gerbang Keluar", "type": "exit_access", "type_label": "Akses keluar" },
+      "capacity": 150,
+      "current_count": 74,
+      "utilization_pct": 49,
+      "share_of_total_pct": 5.9,
+      "status": "safe",
+      "status_label": "Aman",
+      "peak": { "count": 96, "at": "2026-11-16T16:50:00+07:00" },
+      "cameras": [{ "id": 6, "code": "CAM-06", "status": "online" }]
+    },
+    {
+      "zone": { "id": 5, "name": "Blok Selatan", "type": "parking", "type_label": "Parkir" },
+      "capacity": 740,
+      "current_count": 398,
+      "utilization_pct": 54,
+      "share_of_total_pct": 31.9,
+      "status": "safe",
+      "status_label": "Aman",
+      "peak": { "count": 512, "at": "2026-11-16T13:05:00+07:00" },
+      "cameras": [{ "id": 5, "code": "CAM-05", "status": "offline" }]
+    }
+  ],
+  "meta": { "as_of": "2026-11-16T16:35:00+07:00", "total_current": 1248, "total_capacity": 1800 }
+}
