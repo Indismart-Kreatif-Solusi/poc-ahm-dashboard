@@ -30,6 +30,5 @@ export type AppShellData = {
   appName: string;
   appSubtitle: string;
   header: { title: string; description: string; updatedAt: string };
-  user: { name: string; initials: string; role: string };
   navBadges: Record<NavBadgeKey, number>;
 };

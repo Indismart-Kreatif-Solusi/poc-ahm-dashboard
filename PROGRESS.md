@@ -46,7 +46,53 @@ Verifikasi: 14 skenario otomatis lolos (validasi field, 401, 423, toggle passwor
 redirect, penyimpanan token, proteksi rute dua arah), `tsc`/`eslint`/`next build` bersih,
 dan tampilan dicocokkan dengan Figma pada 1440 px serta 390 px.
 
-**Belum ada:** tombol logout di sidebar dan halaman/endpoint `POST /auth/refresh`.
+**Belum ada:** endpoint `POST /auth/refresh` (refresh_token disimpan tapi belum dipakai).
+
+---
+
+## 🆕 Pengaturan (Admin) (#46)
+
+> **Branch:** `feature/settings` (dari `develop` setelah PR #47 & #48)
+> **Status:** selesai, siap review
+
+| Komponen | Status | Lokasi |
+| :--- | :---: | :--- |
+| Card Informasi Pengguna (avatar + nama + jabatan) | ✅ | `features/settings/components/user-info-card.tsx` |
+| List/Info Row: Nama, Jabatan, Username, Peran, Login terakhir | ✅ | idem |
+| Card Pusat Bantuan (Panduan, FAQ, Hubungi admin) | ✅ | `features/settings/components/help-center-card.tsx` |
+| Tombol "Keluar (Logout)" + konfirmasi | ✅ | `features/settings/components/logout-button.tsx` |
+| Endpoint A4 `GET /auth/me` | ✅ | `features/auth/services/auth-service.ts` |
+| Endpoint A3 `POST /auth/logout` | ✅ | idem + `mocks/logout-mock.ts` |
+
+Acceptance criteria:
+
+- **Logout** menghapus `localStorage` + cookie penanda, lalu redirect ke `/login` ✅
+- **Login terakhir** diformat WIB: "Senin, 16 Nov 2026 · 07:58 WIB" ✅
+
+Catatan implementasi:
+
+- **`onSettled`, bukan `onSuccess`** di `use-logout.ts`: kalau backend gagal menjawab,
+  pengguna tetap bisa keluar. Yang wajib berhasil adalah pembersihan di browser.
+- **`queryClient.clear()`** saat logout, supaya data pengguna sebelumnya tidak
+  terbawa ke sesi berikutnya di tab yang sama.
+- **`/auth/me` tidak lagi dipanggil dua kali**: `getAppShell()` berhenti mengambil
+  identitas pengguna; sidebar dan kartu Pengaturan sama-sama memakai `useAuthMe()`
+  dengan satu cache.
+- **Token header** ditambahkan di `api-client.ts` (`Authorization: Bearer`), sehingga
+  request lain ikut terautentikasi begitu `NEXT_PUBLIC_USE_MOCK=false`.
+- **`PageHeader`** mendapat prop `showUpdatedAt` (halaman Pengaturan tidak menampilkan
+  timestamp), dan **`DashboardCard`** mendapat `icon` opsional serta `padding="md"`.
+- **Pusat Bantuan** memakai tautan statis sesuai task & Figma (chevron kanan).
+  "Hubungi admin sistem" → `mailto:`; dua item lain → `/help`.
+- **`/settings`** dihapus dari daftar placeholder lewat `IMPLEMENTED_ROUTES`.
+
+Verifikasi: 14 skenario UI + 7 skenario regresi lolos (buka halaman, isi kartu,
+dialog konfirmasi, logout menghapus sesi & cookie, redirect, proteksi rute,
+mobile tanpa overflow, dashboard & login tidak regresi), `tsc`/`eslint`/`next build`
+bersih, dan tampilan dicocokkan dengan Figma (kartu 494/604 px, tinggi 330 px,
+padding 24 px, item bantuan 58 px).
+
+**Belum ada:** endpoint `POST /auth/refresh`, dan isi halaman `/help` (masih placeholder).
 
 ---
 

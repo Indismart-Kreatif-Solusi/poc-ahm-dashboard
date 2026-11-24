@@ -139,8 +139,36 @@ tidak langsung tampil di layar.
 
 ### Logout
 
-`clearSession()` di `src/features/auth/session.ts` menghapus localStorage dan
-cookie penanda. Tombol logout di sidebar belum dibuat.
+Tombol **Keluar (Logout)** ada di halaman `/settings` (`src/features/settings/components/logout-button.tsx`),
+memakai dialog konfirmasi.
+
+Alur (`src/features/auth/hooks/use-logout.ts`):
+
+1. `POST /auth/logout` dengan `refresh_token` (endpoint A3) — best-effort.
+2. **Apa pun hasilnya**, `clearSession()` menghapus localStorage + cookie penanda.
+3. `queryClient.clear()` membuang cache data supaya tidak terbawa ke sesi berikutnya.
+4. Redirect ke `/login`.
+
+`onSettled` dipakai, bukan `onSuccess`: kalau backend tidak menjawab, pengguna
+tetap harus bisa keluar.
+
+### Token pada request lain
+
+`src/lib/api-client.ts` melampirkan `Authorization: Bearer <access_token>` dari
+sesi lokal ke setiap request. Karena sesi disimpan di localStorage, header ini
+hanya terpasang untuk request yang berjalan di browser (semua data saat ini
+diambil lewat React Query di client). Kalau nanti ada server component yang
+butuh data terautentikasi, sesi perlu dipindah ke httpOnly cookie.
+
+### Halaman Pengaturan
+
+`/settings` (`src/app/(app)/settings/page.tsx`) berisi dua kartu:
+
+- **Informasi Pengguna** — `GET /auth/me` (A4) lewat `useAuthMe()`, dipakai bersama sidebar.
+- **Pusat Bantuan** — tiga tautan statis; daftarnya di `src/features/settings/constants.ts`.
+  "Hubungi admin sistem" memakai `mailto:` (ganti `ADMIN_EMAIL` bila alamat resmi sudah ada).
+
+Format "Login terakhir" memakai `formatDateTimeWib()` yang sudah ada.
 
 ## Warna Tema
 
