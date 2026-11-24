@@ -18,3 +18,4 @@ export const QUERY_CONFIG = {
 // Kontrak bagian 3.9: O1/O2 tiap 15-30 detik, D1 tiap 5-10 detik.
 export const LIVE_REFETCH_MS = 20_000; // okupansi ringkasan + per zona (card bertanda "Live")
 export const DETECTION_REFETCH_MS = 8_000; // riwayat deteksi / pelanggaran terbaru
+export const CAMERA_REFETCH_MS = 30_000; // status online/offline kamera (C1), sebelum event camera.status_changed

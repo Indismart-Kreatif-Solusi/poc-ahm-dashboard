@@ -8,6 +8,8 @@ const OCCUPANCY = [...ALL, "occupancy"] as const;
 const VIOLATIONS = [...ALL, "violations"] as const;
 const PREDICTIONS = [...ALL, "predictions"] as const;
 const DETECTIONS = [...ALL, "detections"] as const;
+const ZONES = [...ALL, "zones"] as const;
+const CAMERAS = [...ALL, "cameras"] as const;
 
 // Parameter ikut masuk ke key supaya ganti area/periode otomatis memicu query baru
 // dan cache tiap kombinasi filter tersimpan terpisah.
@@ -23,7 +25,15 @@ export const queryKeys = {
   appShell: () => [...ALL, "app-shell"] as const,
   navigationBadges: () => [...ALL, "navigation", "badges"] as const,
   authMe: () => [...ALL, "auth", "me"] as const,
-  zones: (params?: QueryInput) => [...ALL, "zones", withParams(params)] as const,
+  zones: (params?: QueryInput) => [...ZONES, withParams(params)] as const,
+  /** Awalan semua query zona, untuk invalidasi setelah tambah/edit zona. */
+  zonesRoot: ZONES,
+
+  cameras: {
+    root: CAMERAS,
+    list: (params?: QueryInput) => [...CAMERAS, "list", withParams(params)] as const,
+    stream: (id: number) => [...CAMERAS, "stream", id] as const,
+  },
   map: (params?: QueryInput) => [...ALL, "map", withParams(params)] as const,
 
   occupancy: {
