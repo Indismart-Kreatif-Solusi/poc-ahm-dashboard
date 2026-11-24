@@ -60,6 +60,8 @@ Struktur menggabungkan pendekatan type-based dan feature-based.
 ```
 src/
 ├── app/                  Routing dan halaman (App Router)
+│   ├── (app)/            Halaman setelah login (sidebar + header)
+│   └── (auth)/           Halaman autentikasi (tanpa sidebar)
 ├── components/
 │   ├── ui/               Komponen shadcn/ui
 │   ├── layout/           Komponen layout (Sidebar, Header)
@@ -73,7 +75,8 @@ src/
 ├── hooks/                Custom hook umum
 ├── lib/                  API client, utils, constants
 ├── types/                Tipe global
-└── mocks/                Data dummy
+├── mocks/                Data dummy
+└── proxy.ts              Penjaga rute di sisi server (Next.js 16)
 ```
 
 ### Path alias
@@ -107,6 +110,37 @@ Restart `npm run dev` setelah mengubah env.
 2. Data dummy di `src/mocks/<nama>.json`
 3. Service: `fetchWithMock<Tipe>("/endpoint", mockData as Tipe)`
 4. Hook: `useQuery({ queryKey, queryFn })`
+
+## Autentikasi
+
+Halaman login ada di `/login` (grup rute `(auth)`, tanpa sidebar). Alurnya:
+
+1. Form memvalidasi field wajib, lalu memanggil `POST /auth/login` (endpoint A1).
+2. Setelah sukses, sesi disimpan dan pengguna diarahkan ke `/dashboard`.
+3. `src/proxy.ts` menjaga rute `(app)`: belum login → `/login`, sudah login → `/dashboard`.
+
+Penyimpanan sesi (`src/features/auth/session.ts`):
+
+- **localStorage** (`ahm.session`): `access_token`, `refresh_token`, data user, dan `expiresAt`.
+- **Cookie penanda** (`ahm_session=1`): hanya penanda untuk `proxy.ts`, bukan token.
+
+### Kredensial mock
+
+Saat `NEXT_PUBLIC_USE_MOCK=true`, `src/mocks/login-mock.ts` meniru endpoint A1:
+
+| Username       | Password   | Hasil                                   |
+| -------------- | ---------- | --------------------------------------- |
+| `rizky.ananda` | `admin123` | Sukses, redirect ke `/dashboard`        |
+| `locked.admin` | apa saja   | 423 `ACCOUNT_LOCKED`                    |
+| lainnya        | apa saja   | 401 `INVALID_CREDENTIALS`               |
+
+Pesan error dipetakan di `src/features/auth/messages.ts`, jadi teks dari backend
+tidak langsung tampil di layar.
+
+### Logout
+
+`clearSession()` di `src/features/auth/session.ts` menghapus localStorage dan
+cookie penanda. Tombol logout di sidebar belum dibuat.
 
 ## Warna Tema
 

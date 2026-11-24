@@ -7,6 +7,49 @@
 
 ---
 
+## 🆕 Login Admin (#37)
+
+> **Branch:** `feature/login` (dari `develop` setelah PR #42)
+> **Status:** selesai, siap review
+
+| Komponen | Status | Lokasi |
+| :--- | :---: | :--- |
+| Layout halaman login (background + logo AHM) | ✅ | `app/(auth)/layout.tsx` |
+| Card login | ✅ | `features/auth/components/login-form.tsx` |
+| Input Username (ikon user) | ✅ | `components/ui/input.tsx` |
+| Input Password + toggle show/hide | ✅ | `features/auth/components/login-form.tsx` |
+| Tombol "Masuk" (loading/disabled) | ✅ | idem |
+| Teks "Lupa password? Hubungi admin sistem." | ✅ | `app/(auth)/login/page.tsx` |
+| Pesan error (401 & 423) | ✅ | `features/auth/messages.ts` |
+
+Lapisan data mengikuti pola yang sama dengan dashboard:
+
+```
+mocks/login-mock.ts → features/auth/services → features/auth/hooks → komponen
+```
+
+Catatan implementasi:
+
+- **Endpoint A1** ditambahkan lewat `request()` dengan `method: "POST"` dan `body`,
+  sehingga mock bisa menerima body dan melempar `ApiError` yang sama seperti backend.
+- **Kode error baru** `ACCOUNT_LOCKED` ditambahkan ke `ApiErrorCode`, dan status `423`
+  dipetakan di `api-client.ts`.
+- **Sesi**: `access_token`, `refresh_token`, dan data user disimpan di localStorage;
+  cookie `ahm_session=1` hanya penanda untuk `src/proxy.ts`.
+- **`proxy.ts`** (pengganti `middleware.ts` di Next.js 16) menjaga rute `(app)`:
+  belum login → `/login`, sudah login membuka `/login` → `/dashboard`.
+- **Logo** `public/images/ahm-logo-wordmark.png` adalah hasil crop `ahm-logo.png`
+  (578×120) supaya wordmark tampil tanpa margin kosong seperti Figma.
+- **Login gagal tidak diulang otomatis** (`retry: false`); pengguna yang memutuskan.
+
+Verifikasi: 14 skenario otomatis lolos (validasi field, 401, 423, toggle password,
+redirect, penyimpanan token, proteksi rute dua arah), `tsc`/`eslint`/`next build` bersih,
+dan tampilan dicocokkan dengan Figma pada 1440 px serta 390 px.
+
+**Belum ada:** tombol logout di sidebar dan halaman/endpoint `POST /auth/refresh`.
+
+---
+
 ## 📌 Ringkasan Eksekutif
 
 Slicing halaman Dashboard Pemantauan Keselamatan & Okupansi AHM mengacu pada desain Figma `AHM — Dashboard Safety & Okupansi`. Implementasi memakai **Next.js 16 (App Router)**, **TypeScript**, **Tailwind CSS v4**, **shadcn/ui**, **Recharts**, dan **TanStack React Query**, dengan data dummy dari JSON.

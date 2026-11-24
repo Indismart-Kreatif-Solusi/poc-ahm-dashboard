@@ -13,6 +13,7 @@ export type ApiErrorCode =
   | "VALIDATION_ERROR"
   | "UNAUTHORIZED"
   | "INVALID_CREDENTIALS"
+  | "ACCOUNT_LOCKED"
   | "TOKEN_EXPIRED"
   | "FORBIDDEN"
   | "NOT_FOUND"
