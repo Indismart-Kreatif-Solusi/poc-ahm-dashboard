@@ -1,8 +1,13 @@
-import type { AuthSession, LoginDto, LoginRequest } from "@/features/auth/types";
-import { request } from "@/lib/api/client";
+import type { AuthMe, AuthSession, LoginDto, LoginRequest } from "@/features/auth/types";
+import { request, send } from "@/lib/api/client";
+import { asMock } from "@/lib/api/mock";
+import mockAuthMe from "@/mocks/auth-me.json";
 import { mockLogin } from "@/mocks/login-mock";
+import { mockLogout } from "@/mocks/logout-mock";
 
 const LOGIN_ENDPOINT = "/auth/login";
+const ME_ENDPOINT = "/auth/me";
+const LOGOUT_ENDPOINT = "/auth/logout";
 
 /**
  * A1 — `POST /auth/login`.
@@ -25,4 +30,26 @@ export async function login(credentials: LoginRequest): Promise<AuthSession> {
     // `expires_in` dalam detik; disimpan sebagai epoch ms supaya mudah dibandingkan.
     expiresAt: Date.now() + data.expires_in * 1000,
   };
+}
+
+/** A4 — `GET /auth/me`: data pengguna yang sedang masuk (halaman Pengaturan). */
+export async function getMe(): Promise<AuthMe> {
+  const { data } = await request<AuthMe>(ME_ENDPOINT, {
+    mock: asMock<AuthMe>(mockAuthMe),
+  });
+
+  return data;
+}
+
+/**
+ * A3 — `POST /auth/logout`: cabut sesi di sisi server.
+ *
+ * Pemanggil tetap harus menghapus sesi lokal walau request ini gagal, karena
+ * pengguna tidak boleh tertahan login hanya karena backend tidak menjawab.
+ */
+export async function logout(refreshToken?: string): Promise<void> {
+  await send<null>("POST", LOGOUT_ENDPOINT, {
+    body: { refresh_token: refreshToken },
+    mock: mockLogout,
+  });
 }

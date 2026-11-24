@@ -1,5 +1,6 @@
 import axios, { type AxiosError } from "axios";
 
+import { getSession } from "@/features/auth/session";
 import { ApiError } from "@/lib/api/errors";
 import type { ApiErrorCode, ApiErrorDetail } from "@/lib/api/types";
 import { API_URL } from "@/lib/constants";
@@ -28,8 +29,18 @@ export const apiClient = axios.create({
   headers: { "Content-Type": "application/json" },
 });
 
-// Request: tempat menambah token auth nanti (Epic Fondasi).
-apiClient.interceptors.request.use((config) => config);
+// Request: lampirkan access token dari sesi lokal ke setiap panggilan backend.
+// Sesi disimpan di localStorage, jadi header hanya terpasang untuk request yang
+// berjalan di browser (semua data saat ini diambil lewat React Query di client).
+apiClient.interceptors.request.use((config) => {
+  const session = getSession();
+
+  if (session?.accessToken) {
+    config.headers.set("Authorization", `Bearer ${session.accessToken}`);
+  }
+
+  return config;
+});
 
 // Response: ubah semua error jadi ApiError dengan kode dari kontrak.
 apiClient.interceptors.response.use(
@@ -39,13 +50,13 @@ apiClient.interceptors.response.use(
     const payload = error.response?.data;
 
     if (error.code === "ECONNABORTED") {
-      return Promise.reject(
-        new ApiError("Permintaan timeout.", { code: "NETWORK_ERROR", status }),
-      );
+      return Promise.reject(new ApiError("Permintaan timeout.", { code: "NETWORK_ERROR", status }));
     }
 
     if (!error.response) {
-      return Promise.reject(new ApiError("Tidak dapat terhubung ke server.", { code: "NETWORK_ERROR" }));
+      return Promise.reject(
+        new ApiError("Tidak dapat terhubung ke server.", { code: "NETWORK_ERROR" }),
+      );
     }
 
     const message =
