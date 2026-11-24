@@ -44,7 +44,7 @@ export function AreaFilterBar() {
               aria-checked={active}
               onClick={() => setAreaId(option.id)}
               className={cn(
-                "rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors",
+                "rounded-md px-3 py-1 text-sm font-medium whitespace-nowrap transition-colors",
                 active
                   ? "bg-card text-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground",

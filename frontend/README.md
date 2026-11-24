@@ -170,6 +170,29 @@ butuh data terautentikasi, sesi perlu dipindah ke httpOnly cookie.
 
 Format "Login terakhir" memakai `formatDateTimeWib()` yang sudah ada.
 
+### Halaman Peta Area
+
+`/area-map` (`src/app/(app)/area-map/page.tsx`) menampilkan denah parkir beserta tiga kartu:
+
+- **Denah Parkir** — gambar floor plan (`public/images/floorplan-parking-lot.png`) dengan overlay
+  polygon zona dan marker kamera. Koordinat di kontrak M1 berupa rasio 0–1, jadi overlay tetap
+  menempel berapa pun ukuran layar. Tombol perbesar membuka denah yang sama di dialog lebar.
+- **Zona** — daftar zona (tipe, kode kamera, isi/kapasitas, progress bar), diurutkan dari
+  utilisasi tertinggi.
+- **Ringkasan** — orang di area (dengan persen) dan jumlah kamera online, plus tautan
+  "Kelola zona & kamera" ke `/live-view`.
+
+Data diambil dari **M1** `GET /map`, **O2** `GET /occupancy/zones?period=live`, dan
+**O1** `GET /occupancy/summary?period=live`. Pembaruan live memakai polling
+`refetchInterval` (belum ada WebSocket R1), sama seperti kartu live lain.
+
+Ambang warna zona: **< 85% aman, 85–89% waspada, ≥ 90% kritis**
+(`RISK_THRESHOLDS` di `src/features/area-map/utils.ts`). Nilai `thresholds` dari response M1
+dipakai lebih dulu bila ada.
+
+Hover atau klik zona menampilkan detail (nama, isi/kapasitas, persen, kamera). Di layar
+kecil detail pindah ke bawah denah agar peta tidak tertutup.
+
 ## Warna Tema
 
 Warna didefinisikan sebagai token di `app/globals.css` dan dipakai sebagai class Tailwind.

@@ -2,9 +2,9 @@ import type { MapPoint, RiskThresholds } from "@/features/area-map/types";
 
 export type RiskLevel = "danger" | "warning" | "normal";
 
-// Ambang bawaan bila API tidak mengirim `thresholds`. Nilainya sama dengan mock
-// kontrak: waspada >= 75%, kritis >= 90% (sesuai warna zona di Figma).
-export const RISK_THRESHOLDS: RiskThresholds = { warning: 75, danger: 90 };
+// Ambang bawaan bila API tidak mengirim `thresholds`. Nilainya sama dengan task #40
+// dan kontrak: aman < 85%, waspada 85–89%, kritis >= 90%.
+export const RISK_THRESHOLDS: RiskThresholds = { warning: 85, danger: 90 };
 
 export function getRiskLevel(
   percent: number,
@@ -59,4 +59,25 @@ export function asRectangle(points: MapPoint[]) {
   const [minY, maxY] = [Math.min(...ys), Math.max(...ys)];
 
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+/**
+ * Kotak pembatas polygon dalam persen (0-100).
+ * Dipakai untuk menaruh label nama zona di sudut kiri atas bentuknya, seperti Figma,
+ * dan untuk menghitung titik tengah bentuk yang bukan persegi panjang.
+ */
+export function boundingBoxPercent(points: MapPoint[]) {
+  const xs = points.map(([x]) => x);
+  const ys = points.map(([, y]) => y);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+
+  return {
+    left: minX * 100,
+    top: minY * 100,
+    width: (maxX - minX) * 100,
+    height: (maxY - minY) * 100,
+  };
 }
