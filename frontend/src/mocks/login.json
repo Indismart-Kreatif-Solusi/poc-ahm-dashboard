@@ -1,0 +1,21 @@
+{
+  "success": true,
+  "data": {
+    "access_token": "mock.access.rizky-ananda.0f3c9a1e",
+    "refresh_token": "mock.refresh.rizky-ananda.7b52d40c",
+    "token_type": "Bearer",
+    "expires_in": 3600,
+    "user": {
+      "id": 1,
+      "username": "rizky.ananda",
+      "full_name": "Rizky Ananda",
+      "initials": "RA",
+      "avatar_url": null,
+      "role": "admin",
+      "role_label": "Admin",
+      "position": "Safety Officer",
+      "shift": "Shift 2",
+      "last_login_at": "2026-11-16T07:58:00+07:00"
+    }
+  }
+}

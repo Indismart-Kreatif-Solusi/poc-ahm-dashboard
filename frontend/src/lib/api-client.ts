@@ -18,6 +18,7 @@ const CODE_BY_STATUS: Record<number, ApiErrorCode> = {
   403: "FORBIDDEN",
   404: "NOT_FOUND",
   409: "CONFLICT",
+  423: "ACCOUNT_LOCKED",
   500: "INTERNAL_ERROR",
 };
 

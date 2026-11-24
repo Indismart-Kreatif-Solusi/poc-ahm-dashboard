@@ -11,18 +11,7 @@ export type AppShellDto = {
 };
 
 /** `GET /auth/me` — pengguna yang sedang login (dipakai sidebar). */
-export type AuthMe = {
-  id: number;
-  username: string;
-  full_name: string;
-  initials: string;
-  avatar_url: string | null;
-  role: string;
-  role_label: string;
-  position: string;
-  shift: string;
-  last_login_at: string;
-};
+export type { AuthMe } from "@/features/auth/types";
 
 /** `GET /navigation/badges` — angka kecil di menu sidebar. */
 export type NavigationBadges = {
