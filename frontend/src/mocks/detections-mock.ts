@@ -1,5 +1,9 @@
-import type { Detection, DetectionsMeta } from "@/features/detection-history/types";
-import type { QueryInput } from "@/lib/api";
+import type {
+  Detection,
+  DetectionDetail,
+  DetectionsMeta,
+} from "@/features/detection-history/types";
+import { ApiError, type ApiEnvelope, type QueryInput } from "@/lib/api";
 import type { MockResolver } from "@/lib/api/client";
 
 import seedFile from "@/mocks/detections.json";
@@ -120,3 +124,24 @@ export const mockDetections: MockResolver<Detection[], DetectionsMeta> = (params
     },
   };
 };
+
+/** Simulator D2 `GET /detections/{id}`: item D1 + kotak deteksi & confidence. */
+export function mockDetectionDetail(id: number): ApiEnvelope<DetectionDetail> {
+  const row = getDataset().find((item) => item.id === id);
+
+  if (!row) {
+    throw new ApiError("Deteksi tidak ditemukan", { code: "NOT_FOUND", status: 404 });
+  }
+
+  return {
+    success: true,
+    data: {
+      ...row,
+      bounding_boxes: row.snapshot_url
+        ? [{ x: 0.46, y: 0.4, w: 0.09, h: 0.32, label: "person" }]
+        : [],
+      confidence: 0.94,
+      description: `Terekam kamera ${row.camera.code} di zona ${row.zone.name}`,
+    },
+  };
+}
