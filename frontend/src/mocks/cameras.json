@@ -1,6 +1,66 @@
-[
-  { "id": "CAM-B07", "name": "Kamera Basement 07", "area": "Area Tengah", "status": "online" },
-  { "id": "CAM-P02", "name": "Kamera Ramp 02", "area": "Ramp Masuk", "status": "online" },
-  { "id": "CAM-L03", "name": "Kamera Loading 03", "area": "Gerbang Keluar", "status": "online" },
-  { "id": "CAM-A11", "name": "Kamera Blok A 11", "area": "Blok Utara", "status": "offline" }
-]
+{
+  "success": true,
+  "data": [
+    {
+      "id": 1,
+      "code": "CAM-01",
+      "name": "CAM-01 Ramp Masuk",
+      "stream_url": "rtsp://10.20.1.11:554/stream1",
+      "is_active": true,
+      "status": "online",
+      "last_seen_at": "2026-11-16T16:35:00+07:00",
+      "zone": { "id": 2, "name": "Ramp Masuk", "type": "entry_access" }
+    },
+    {
+      "id": 2,
+      "code": "CAM-02",
+      "name": "CAM-02 Area Tengah A",
+      "stream_url": "rtsp://10.20.1.12:554/stream1",
+      "is_active": true,
+      "status": "online",
+      "last_seen_at": "2026-11-16T16:35:00+07:00",
+      "zone": { "id": 1, "name": "Area Tengah", "type": "parking" }
+    },
+    {
+      "id": 3,
+      "code": "CAM-03",
+      "name": "CAM-03 Area Tengah B",
+      "stream_url": "rtsp://10.20.1.13:554/stream1",
+      "is_active": true,
+      "status": "online",
+      "last_seen_at": "2026-11-16T16:35:00+07:00",
+      "zone": { "id": 1, "name": "Area Tengah", "type": "parking" }
+    },
+    {
+      "id": 4,
+      "code": "CAM-04",
+      "name": "CAM-04 Blok Utara",
+      "stream_url": "rtsp://10.20.1.14:554/stream1",
+      "is_active": true,
+      "status": "online",
+      "last_seen_at": "2026-11-16T16:35:00+07:00",
+      "zone": { "id": 3, "name": "Blok Utara", "type": "parking" }
+    },
+    {
+      "id": 5,
+      "code": "CAM-05",
+      "name": "CAM-05 Blok Selatan",
+      "stream_url": "rtsp://10.20.1.15:554/stream1",
+      "is_active": true,
+      "status": "offline",
+      "last_seen_at": "2026-11-16T14:02:00+07:00",
+      "zone": { "id": 5, "name": "Blok Selatan", "type": "parking" }
+    },
+    {
+      "id": 6,
+      "code": "CAM-06",
+      "name": "CAM-06 Gerbang Keluar",
+      "stream_url": "rtsp://10.20.1.16:554/stream1",
+      "is_active": true,
+      "status": "online",
+      "last_seen_at": "2026-11-16T16:35:00+07:00",
+      "zone": { "id": 4, "name": "Gerbang Keluar", "type": "exit_access" }
+    }
+  ],
+  "meta": { "total": 6, "online": 5, "offline": 1 }
+}
