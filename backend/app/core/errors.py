@@ -44,29 +44,39 @@ async def app_error_handler(_: Request, exc: AppError) -> JSONResponse:
 async def validation_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
     details = []
     for item in exc.errors():
-        loc = [
-            str(part)
-            for part in item.get("loc", [])
-            if part not in ("body", "query", "path")
-        ]
+        if item.get("type") == "json_invalid":
+            field = "request"
+        else:
+            loc = [
+                str(part)
+                for part in item.get("loc", [])
+                if part not in ("body", "query", "path")
+            ]
+            field = ".".join(loc) or "request"
         details.append(
             {
-                "field": ".".join(loc) or "request",
+                "field": field,
                 "message": item.get("msg", "input tidak valid"),
             }
         )
     return error_json(400, "VALIDATION_ERROR", "Input tidak valid", details)
 
 
+HTTP_ERROR_CODES = {
+    400: "VALIDATION_ERROR",
+    401: "UNAUTHORIZED",
+    403: "FORBIDDEN",
+    404: "NOT_FOUND",
+    405: "METHOD_NOT_ALLOWED",
+    409: "CONFLICT",
+    500: "INTERNAL_ERROR",
+}
+
+
 async def http_exception_handler(
     _: Request, exc: StarletteHTTPException
 ) -> JSONResponse:
-    if exc.status_code == 404:
-        code = "NOT_FOUND"
-    elif exc.status_code == 405:
-        code = "METHOD_NOT_ALLOWED"
-    else:
-        code = "HTTP_ERROR"
+    code = HTTP_ERROR_CODES.get(exc.status_code, "HTTP_ERROR")
     return error_json(exc.status_code, code, str(exc.detail))
 
 
