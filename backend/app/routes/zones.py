@@ -1,6 +1,6 @@
 from typing import Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 
 from app.core.envelope import ok
 from app.core.errors import AppError
@@ -48,3 +48,12 @@ def update_zone(zone_id: int, body: ZoneWrite, session: DbSession) -> dict:
         session, zone, name=body.name, type_=body.type, capacity=body.capacity
     )
     return ok(_item(zone))
+
+
+@router.delete("/{zone_id}", status_code=204)
+def delete_zone(zone_id: int, session: DbSession) -> Response:
+    zone = session.get(Zone, zone_id)
+    if zone is None:
+        raise AppError(404, "NOT_FOUND", "Zona tidak ditemukan")
+    master.delete_zone(session, zone)
+    return Response(status_code=204)
