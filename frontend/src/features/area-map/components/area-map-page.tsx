@@ -3,13 +3,13 @@
 import { useState } from "react";
 
 import { Skeleton } from "@/components/ui/skeleton";
+import { CardError } from "@/components/shared/card-error";
 import { DenahCard } from "@/features/area-map/components/denah-card";
 import { SummaryCard } from "@/features/area-map/components/summary-card";
 import { ZoneListCard } from "@/features/area-map/components/zone-list-card";
 import { useAreaMap } from "@/features/area-map/hooks/use-area-map";
 import { RISK_THRESHOLDS } from "@/features/area-map/utils";
 import { useAreaFilter } from "@/features/dashboard/components/area-filter-provider";
-import { CardError } from "@/features/live-view/components/card-error";
 import { useOccupancySummary } from "@/features/occupancy/hooks/use-occupancy-summary";
 import { useOccupancyZones } from "@/features/occupancy/hooks/use-occupancy-zones";
 
