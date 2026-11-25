@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Camera } from "@/features/cctv/types";
 import { CameraFeed } from "@/features/live-view/components/camera-feed";
-import { CardError } from "@/features/live-view/components/card-error";
+import { CardError } from "@/components/shared/card-error";
 import { cn } from "@/lib/utils";
 
 type Layout = "grid" | "single";

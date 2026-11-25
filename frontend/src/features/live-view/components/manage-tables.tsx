@@ -14,7 +14,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { Camera, CamerasMeta, CameraStatus } from "@/features/cctv/types";
-import { CardError } from "@/features/live-view/components/card-error";
+import { CardError } from "@/components/shared/card-error";
 import type { Zone, ZonesMeta } from "@/features/zones/types";
 import { formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";

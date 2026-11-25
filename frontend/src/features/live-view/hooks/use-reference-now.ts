@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { referenceNow } from "@/features/live-view/utils";
+import { referenceNow } from "@/lib/clock";
 
 /**
  * Waktu acuan (lihat `referenceNow`) yang diperbarui tiap `intervalMs`.

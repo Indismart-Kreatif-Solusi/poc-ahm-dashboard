@@ -7,6 +7,11 @@ export function formatClock(iso: string) {
   return iso.slice(11, 16);
 }
 
+// Contoh: "2026-11-16T16:35:02+07:00" menjadi "16:35:02"
+export function formatClockSeconds(iso: string) {
+  return iso.slice(11, 19);
+}
+
 // Contoh: "2026-11-16T16:35:02+07:00" menjadi "16 Nov 2026 · 16:35:02"
 export function formatDateTimeSeconds(iso: string) {
   const date = new Date(iso);

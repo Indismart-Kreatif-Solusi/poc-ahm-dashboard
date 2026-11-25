@@ -10,7 +10,7 @@ import { CameraGridCard } from "@/features/live-view/components/camera-grid-card
 import { LatestViolationCard } from "@/features/live-view/components/latest-violation-card";
 import { CameraTableCard, ZoneTableCard } from "@/features/live-view/components/manage-tables";
 import { RecentViolationsCard } from "@/features/live-view/components/recent-violations-card";
-import { SnapshotDialog } from "@/features/live-view/components/snapshot-dialog";
+import { SnapshotDialog } from "@/features/detection-history/components/snapshot-dialog";
 import { ZoneFormDialog } from "@/features/live-view/components/zone-form-dialog";
 import { useZones } from "@/features/zones/hooks/use-zones";
 import type { Zone } from "@/features/zones/types";
