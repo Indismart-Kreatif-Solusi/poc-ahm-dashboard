@@ -1,9 +1,7 @@
-"""Seed master `floors` dan `zones`.
+"""Seed master `floors`, `zones`, dan `cameras`."""
 
-Idempoten: baris yang namanya sudah ada (case-insensitive, mengikuti
-`uq_zones_name_lower`) dilewati, tidak ditimpa.
-"""
-
+from datetime import UTC, datetime
+from decimal import Decimal
 from typing import TypedDict
 
 from sqlalchemy import func, select
@@ -11,7 +9,7 @@ from sqlalchemy.orm import Session
 from sqlmodel import col
 
 from app.database import engine
-from app.models import Floor, Zone
+from app.models import Camera, Floor, Zone
 
 
 class FloorSeed(TypedDict):
@@ -28,6 +26,18 @@ class ZoneSeed(TypedDict):
     capacity: int
     sort_order: int
     shape: list[list[float]]
+
+
+class CameraSeed(TypedDict):
+    code: str
+    name: str
+    stream_url: str
+    zone: str
+    is_active: bool
+    is_online: bool
+    last_seen_at: datetime | None
+    position_x: Decimal | None
+    position_y: Decimal | None
 
 
 FLOOR: FloorSeed = {
@@ -78,9 +88,77 @@ ZONES: list[ZoneSeed] = [
     },
 ]
 
+CAMERAS: list[CameraSeed] = [
+    {
+        "code": "CAM-01",
+        "name": "CAM-01 Ramp Masuk",
+        "stream_url": "rtsp://10.20.1.11:554/stream1",
+        "zone": "Ramp Masuk",
+        "is_active": True,
+        "is_online": True,
+        "last_seen_at": datetime(2026, 11, 16, 9, 35, tzinfo=UTC),
+        "position_x": Decimal("0.13"),
+        "position_y": Decimal("0.255"),
+    },
+    {
+        "code": "CAM-02",
+        "name": "CAM-02 Area Tengah A",
+        "stream_url": "rtsp://10.20.1.12:554/stream1",
+        "zone": "Area Tengah",
+        "is_active": True,
+        "is_online": True,
+        "last_seen_at": datetime(2026, 11, 16, 9, 35, tzinfo=UTC),
+        "position_x": Decimal("0.42"),
+        "position_y": Decimal("0.575"),
+    },
+    {
+        "code": "CAM-03",
+        "name": "CAM-03 Area Tengah B",
+        "stream_url": "rtsp://10.20.1.13:554/stream1",
+        "zone": "Area Tengah",
+        "is_active": True,
+        "is_online": True,
+        "last_seen_at": datetime(2026, 11, 16, 9, 35, tzinfo=UTC),
+        "position_x": Decimal("0.68"),
+        "position_y": Decimal("0.575"),
+    },
+    {
+        "code": "CAM-04",
+        "name": "CAM-04 Blok Utara",
+        "stream_url": "rtsp://10.20.1.14:554/stream1",
+        "zone": "Blok Utara",
+        "is_active": True,
+        "is_online": True,
+        "last_seen_at": datetime(2026, 11, 16, 9, 35, tzinfo=UTC),
+        "position_x": Decimal("0.47"),
+        "position_y": Decimal("0.19"),
+    },
+    {
+        "code": "CAM-05",
+        "name": "CAM-05 Blok Selatan",
+        "stream_url": "rtsp://10.20.1.15:554/stream1",
+        "zone": "Blok Selatan",
+        "is_active": True,
+        "is_online": False,
+        "last_seen_at": datetime(2026, 11, 16, 7, 2, tzinfo=UTC),
+        "position_x": Decimal("0.47"),
+        "position_y": Decimal("0.757"),
+    },
+    {
+        "code": "CAM-06",
+        "name": "CAM-06 Gerbang Keluar",
+        "stream_url": "rtsp://10.20.1.16:554/stream1",
+        "zone": "Gerbang Keluar",
+        "is_active": True,
+        "is_online": True,
+        "last_seen_at": datetime(2026, 11, 16, 9, 35, tzinfo=UTC),
+        "position_x": Decimal("0.9"),
+        "position_y": Decimal("0.849"),
+    },
+]
 
-def seed(session: Session) -> tuple[int, int]:
-    """Insert floor + zona yang belum ada. Return (floor_baru, zona_baru)."""
+
+def seed(session: Session) -> tuple[int, int, int]:
     floor = (
         session.execute(
             select(Floor).where(func.lower(col(Floor.name)) == FLOOR["name"].lower())
@@ -105,15 +183,48 @@ def seed(session: Session) -> tuple[int, int]:
             continue
         session.add(Zone(floor_id=floor_id, **data))
         zones_added += 1
+    session.flush()
+
+    zone_ids = {
+        name.lower(): zone_id
+        for name, zone_id in session.execute(select(col(Zone.name), col(Zone.id))).all()
+    }
+    existing_codes = set(
+        session.execute(select(func.lower(Camera.code))).scalars().all()
+    )
+    cameras_added = 0
+    for data in CAMERAS:
+        if data["code"].lower() in existing_codes:
+            continue
+        zone_id = zone_ids.get(data["zone"].lower())
+        if zone_id is None:
+            raise RuntimeError(f"Zona '{data['zone']}' untuk {data['code']} tidak ada")
+        session.add(
+            Camera(
+                code=data["code"],
+                name=data["name"],
+                stream_url=data["stream_url"],
+                zone_id=zone_id,
+                is_active=data["is_active"],
+                is_online=data["is_online"],
+                last_seen_at=data["last_seen_at"],
+                position_x=data["position_x"],
+                position_y=data["position_y"],
+            )
+        )
+        cameras_added += 1
 
     session.commit()
-    return floors_added, zones_added
+    return floors_added, zones_added, cameras_added
 
 
 def main() -> None:
     with Session(engine) as session:
-        floors_added, zones_added = seed(session)
-    print(f"Seed selesai: {floors_added} floor baru, {zones_added} zona baru.")
+        floors_added, zones_added, cameras_added = seed(session)
+    print(
+        f"Seed selesai: {floors_added} floor baru, {zones_added} zona baru, "
+        f"{cameras_added} kamera baru."
+    )
 
 
 if __name__ == "__main__":
