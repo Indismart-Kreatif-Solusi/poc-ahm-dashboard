@@ -76,7 +76,7 @@ export type AreaMapData = {
   floor: string;
   updatedAt: string;
   /** Ukuran asli gambar denah, dipakai sebagai `viewBox` SVG overlay zona. */
-  floorPlan: { width: number; height: number };
+  floorPlan: { imageUrl: string; width: number; height: number };
   thresholds: RiskThresholds;
   zones: AreaZone[];
   cameras: AreaCamera[];
