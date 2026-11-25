@@ -1,10 +1,13 @@
 from .monitoring import (
-    Camera, CrowdEvent, CrowdEventCreate, Direction, SafeZoneEvent, SafeZoneEventCreate,
-    Zone, ZoneType,
+    Camera,
+    Detection,
+    Floor,
+    Zone,
 )
 
 __all__ = [
-    "Zone", "ZoneType", "Camera",
-    "CrowdEvent", "CrowdEventCreate", "Direction",
-    "SafeZoneEvent", "SafeZoneEventCreate",
+    "Camera",
+    "Detection",
+    "Floor",
+    "Zone",
 ]

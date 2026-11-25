@@ -1,0 +1,347 @@
+from datetime import UTC, datetime
+
+import pytest
+
+CAMERA_PAYLOAD = {
+    "name": "Kamera Pintu",
+    "stream_url": "rtsp://camera.local/stream",
+    "zone_id": 1,
+}
+
+
+def test_list_cameras_empty(client):
+    response = client.get("/api/v1/cameras")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "success": True,
+        "data": [],
+        "meta": {"total": 0, "online": 0, "offline": 0},
+    }
+
+
+def test_list_cameras_returns_details_and_counts(client, zone_factory, camera_factory):
+    zone = zone_factory(name="Zona Parkir", type="parking")
+    camera_factory(
+        zone,
+        code="CAM-02",
+        name="Online",
+        is_active=True,
+        is_online=True,
+        last_seen_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    camera_factory(zone, code="CAM-01", name="Offline", is_active=True, is_online=False)
+    camera_factory(
+        zone, code="CAM-03", name="Nonaktif", is_active=False, is_online=True
+    )
+
+    body = client.get("/api/v1/cameras").json()
+
+    assert [item["code"] for item in body["data"]] == ["CAM-01", "CAM-02", "CAM-03"]
+    assert body["meta"] == {"total": 3, "online": 1, "offline": 2}
+
+    online = next(item for item in body["data"] if item["code"] == "CAM-02")
+    assert online["status"] == "online"
+    assert online["last_seen_at"] == "2026-01-01T07:00:00+07:00"
+    assert online["zone"] == {"id": zone.id, "name": "Zona Parkir", "type": "parking"}
+
+    inactive = next(item for item in body["data"] if item["code"] == "CAM-03")
+    assert inactive["status"] == "offline"
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_codes"),
+    [("online", ["CAM-ON"]), ("offline", ["CAM-OFF", "CAM-INACTIVE"])],
+)
+def test_list_cameras_filters_by_status(
+    client, zone_factory, camera_factory, status, expected_codes
+):
+    zone = zone_factory()
+    camera_factory(zone, code="CAM-ON", name="Online", is_online=True)
+    camera_factory(zone, code="CAM-OFF", name="Offline")
+    camera_factory(zone, code="CAM-INACTIVE", name="Nonaktif", is_active=False)
+
+    body = client.get("/api/v1/cameras", params={"status": status}).json()
+
+    assert [item["code"] for item in body["data"]] == expected_codes
+
+
+def test_list_cameras_filters_by_zone(client, zone_factory, camera_factory):
+    zone_a = zone_factory(name="Zona A")
+    zone_b = zone_factory(name="Zona B")
+    camera_factory(zone_a, code="CAM-A")
+    camera_factory(zone_b, code="CAM-B")
+
+    body = client.get("/api/v1/cameras", params={"zone_id": zone_a.id}).json()
+
+    assert [item["code"] for item in body["data"]] == ["CAM-A"]
+    assert body["meta"] == {"total": 2, "online": 0, "offline": 2}
+
+
+def test_list_cameras_meta_is_fleet_wide_when_filtered(
+    client, zone_factory, camera_factory
+):
+    zone_a = zone_factory(name="Zona A")
+    zone_b = zone_factory(name="Zona B")
+    camera_factory(zone_a, code="CAM-A1", name="A Online 1", is_online=True)
+    camera_factory(zone_a, code="CAM-A2", name="A Online 2", is_online=True)
+    camera_factory(zone_b, code="CAM-B1", name="B Offline")
+
+    by_zone = client.get("/api/v1/cameras", params={"zone_id": zone_a.id}).json()
+    assert [item["code"] for item in by_zone["data"]] == ["CAM-A1", "CAM-A2"]
+    assert by_zone["meta"] == {"total": 3, "online": 2, "offline": 1}
+
+    by_status = client.get("/api/v1/cameras", params={"status": "online"}).json()
+    assert [item["code"] for item in by_status["data"]] == ["CAM-A1", "CAM-A2"]
+    assert by_status["meta"] == {"total": 3, "online": 2, "offline": 1}
+
+
+def test_list_cameras_combined_status_and_zone(client, zone_factory, camera_factory):
+    zone_a = zone_factory(name="Zona A")
+    zone_b = zone_factory(name="Zona B")
+    camera_factory(zone_a, code="CAM-A1", name="A Online", is_online=True)
+    camera_factory(zone_a, code="CAM-A2", name="A Offline")
+    camera_factory(zone_b, code="CAM-B1", name="B Online", is_online=True)
+
+    body = client.get(
+        "/api/v1/cameras", params={"status": "online", "zone_id": zone_a.id}
+    ).json()
+
+    assert [item["code"] for item in body["data"]] == ["CAM-A1"]
+    assert body["meta"] == {"total": 3, "online": 2, "offline": 1}
+
+
+def test_list_cameras_natural_code_order(client, zone_factory, camera_factory):
+    zone = zone_factory()
+    camera_factory(zone, code="CAM-100", name="Seratus")
+    camera_factory(zone, code="CAM-99", name="Sembilan Sembilan")
+    camera_factory(zone, code="CAM-9", name="Sembilan")
+
+    body = client.get("/api/v1/cameras").json()
+
+    assert [item["code"] for item in body["data"]] == ["CAM-9", "CAM-99", "CAM-100"]
+
+
+def test_list_cameras_non_integer_zone_id_returns_400(client):
+    response = client.get("/api/v1/cameras", params={"zone_id": "abc"})
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"][0]["field"] == "zone_id"
+
+
+def test_list_cameras_unknown_zone_returns_404(client):
+    response = client.get("/api/v1/cameras", params={"zone_id": 999999})
+
+    assert response.status_code == 404
+    assert response.json()["error"] == {
+        "code": "NOT_FOUND",
+        "message": "Zona tidak ditemukan",
+    }
+
+
+def test_list_cameras_rejects_unknown_status(client):
+    response = client.get("/api/v1/cameras", params={"status": "idle"})
+
+    assert response.status_code == 400
+    assert response.json()["error"]["details"][0]["field"] == "status"
+
+
+def test_create_camera(client, zone_factory):
+    zone = zone_factory()
+
+    response = client.post(
+        "/api/v1/cameras",
+        json={"name": "Pintu Masuk", "stream_url": "rtsp://cam/1", "zone_id": zone.id},
+    )
+
+    assert response.status_code == 201
+    data = response.json()["data"]
+    assert data["code"] == "CAM-01"
+    assert data["is_active"] is True
+    assert data["status"] == "offline"
+    assert data["last_seen_at"] is None
+    assert data["zone"] == {"id": zone.id, "name": zone.name, "type": zone.type}
+
+
+def test_create_camera_inactive(client, zone_factory):
+    zone = zone_factory()
+
+    response = client.post(
+        "/api/v1/cameras",
+        json={
+            "name": "Kamera Nonaktif",
+            "stream_url": "rtsp://cam/1",
+            "zone_id": zone.id,
+            "is_active": False,
+        },
+    )
+
+    assert response.status_code == 201
+    data = response.json()["data"]
+    assert data["is_active"] is False
+    assert data["status"] == "offline"
+    assert data["code"].startswith("CAM-")
+
+
+def test_create_camera_uses_code_from_name(client, zone_factory):
+    zone = zone_factory()
+
+    first = client.post(
+        "/api/v1/cameras",
+        json={"name": "CAM-07 Pintu", "stream_url": "rtsp://cam/1", "zone_id": zone.id},
+    ).json()["data"]
+    second = client.post(
+        "/api/v1/cameras",
+        json={
+            "name": "CAM-07 Pintu Cadangan",
+            "stream_url": "rtsp://cam/2",
+            "zone_id": zone.id,
+        },
+    ).json()["data"]
+
+    assert first["code"] == "CAM-07"
+    assert second["code"] == "CAM-08"
+
+
+def test_create_camera_rejects_duplicate_name(client, zone_factory, camera_factory):
+    zone = zone_factory()
+    camera_factory(zone, name="Kamera Utama")
+
+    response = client.post(
+        "/api/v1/cameras",
+        json={"name": "kamera utama", "stream_url": "rtsp://cam/2", "zone_id": zone.id},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"] == {
+        "code": "CONFLICT",
+        "message": "Nama kamera sudah dipakai",
+    }
+
+
+def test_create_camera_unknown_zone_returns_400(client):
+    response = client.post(
+        "/api/v1/cameras",
+        json={"name": "Kamera", "stream_url": "rtsp://cam/1", "zone_id": 999999},
+    )
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"] == [{"field": "zone_id", "message": "Zona tidak ditemukan"}]
+
+
+@pytest.mark.parametrize(
+    ("payload", "field"),
+    [
+        ({"name": "Kamera", "zone_id": 1}, "stream_url"),
+        ({"name": "Kamera", "stream_url": "ftp://cam", "zone_id": 1}, "stream_url"),
+        ({"name": "Kamera", "stream_url": "rtsp://cam", "zone_id": 0}, "zone_id"),
+        ({"name": "", "stream_url": "rtsp://cam", "zone_id": 1}, "name"),
+        (
+            {"name": "Kamera", "stream_url": "rtsp://cam", "zone_id": 1, "extra": 1},
+            "extra",
+        ),
+    ],
+)
+def test_create_camera_validation_errors(client, payload, field):
+    response = client.post("/api/v1/cameras", json=payload)
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"][0]["field"] == field
+
+
+def test_update_camera(client, zone_factory, camera_factory):
+    zone_a = zone_factory(name="Zona A")
+    zone_b = zone_factory(name="Zona B")
+    camera = camera_factory(
+        zone_a,
+        code="CAM-01",
+        name="Lama",
+        stream_url="rtsp://old",
+        is_active=True,
+        is_online=True,
+    )
+
+    response = client.put(
+        f"/api/v1/cameras/{camera.id}",
+        json={
+            "name": "Baru",
+            "stream_url": "https://new/stream",
+            "zone_id": zone_b.id,
+            "is_active": False,
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["name"] == "Baru"
+    assert data["stream_url"] == "https://new/stream"
+    assert data["zone"]["id"] == zone_b.id
+    assert data["is_active"] is False
+    assert data["status"] == "offline"
+
+
+def test_update_camera_not_found(client):
+    response = client.put("/api/v1/cameras/999999", json=CAMERA_PAYLOAD)
+
+    assert response.status_code == 404
+    assert response.json()["error"] == {
+        "code": "NOT_FOUND",
+        "message": "Kamera tidak ditemukan",
+    }
+
+
+def test_update_camera_unknown_zone(client, zone_factory, camera_factory):
+    zone = zone_factory()
+    camera = camera_factory(zone)
+
+    response = client.put(
+        f"/api/v1/cameras/{camera.id}",
+        json={"name": "Kamera", "stream_url": "rtsp://cam/1", "zone_id": 999999},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["details"] == [
+        {"field": "zone_id", "message": "Zona tidak ditemukan"}
+    ]
+
+
+def test_update_camera_rejects_duplicate_name(client, zone_factory, camera_factory):
+    zone = zone_factory()
+    camera = camera_factory(zone, code="CAM-01", name="Kamera A")
+    camera_factory(zone, code="CAM-02", name="Kamera B", stream_url="rtsp://cam/b")
+
+    response = client.put(
+        f"/api/v1/cameras/{camera.id}",
+        json={
+            "name": "kamera b",
+            "stream_url": "rtsp://cam/a",
+            "zone_id": zone.id,
+            "is_active": True,
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "CONFLICT"
+
+
+def test_update_camera_allows_keeping_own_name(client, zone_factory, camera_factory):
+    zone = zone_factory()
+    camera = camera_factory(zone, name="Kamera A")
+
+    response = client.put(
+        f"/api/v1/cameras/{camera.id}",
+        json={
+            "name": "kamera a",
+            "stream_url": "rtsp://cam/a",
+            "zone_id": zone.id,
+            "is_active": True,
+        },
+    )
+
+    assert response.status_code == 200
