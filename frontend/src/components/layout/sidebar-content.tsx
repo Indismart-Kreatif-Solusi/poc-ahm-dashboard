@@ -9,6 +9,7 @@ import { InitialsAvatar } from "@/components/shared/initials-avatar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAppShell } from "@/features/app-shell/hooks/use-app-shell";
 import type { NavBadgeKey } from "@/features/app-shell/types";
+import { useAuthMe } from "@/features/auth/hooks/use-auth-me";
 import { cn } from "@/lib/utils";
 
 type NavLinkProps = {
@@ -47,6 +48,7 @@ type SidebarContentProps = {
 export function SidebarContent({ onNavigate }: SidebarContentProps) {
   const pathname = usePathname();
   const { data } = useAppShell();
+  const { data: me } = useAuthMe();
 
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
   const getBadge = (key?: NavBadgeKey) => (key && data ? data.navBadges[key] : undefined);
@@ -101,12 +103,14 @@ export function SidebarContent({ onNavigate }: SidebarContentProps) {
         ))}
 
         <div className="flex items-center gap-3 px-3 pt-3">
-          {data ? (
+          {me ? (
             <>
-              <InitialsAvatar initials={data.user.initials} className="size-8 text-xs" />
+              <InitialsAvatar initials={me.initials} className="size-8 text-xs" />
               <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-brand-navy">{data.user.name}</p>
-                <p className="truncate text-xs text-muted-foreground">{data.user.role}</p>
+                <p className="truncate text-sm font-semibold text-brand-navy">{me.full_name}</p>
+                <p className="truncate text-xs text-muted-foreground">
+                  {me.position} · {me.shift}
+                </p>
               </div>
             </>
           ) : (

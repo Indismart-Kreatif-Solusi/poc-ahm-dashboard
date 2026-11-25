@@ -6,13 +6,18 @@ type PlaceholderPageProps = {
   params: Promise<{ slug: string }>;
 };
 
+// Rute yang sudah punya halaman sendiri (folder di app/(app)), jadi tidak dilayani placeholder.
+const IMPLEMENTED_ROUTES = ["/dashboard", "/live-view", "/area-map", "/violations", "/settings"];
+
 // Hanya slug yang dikenal yang valid, selain itu 404
 export const dynamicParams = false;
 
 export function generateStaticParams() {
-  return PLACEHOLDER_ITEMS.filter((item) => item.href !== "/dashboard").map((item) => ({
-    slug: item.href.slice(1),
-  }));
+  return PLACEHOLDER_ITEMS.filter((item) => !IMPLEMENTED_ROUTES.includes(item.href)).map(
+    (item) => ({
+      slug: item.href.slice(1),
+    }),
+  );
 }
 
 export default async function PlaceholderPage({ params }: PlaceholderPageProps) {

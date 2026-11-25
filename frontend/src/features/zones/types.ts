@@ -9,6 +9,13 @@ export type Zone = {
   capacity: number;
 };
 
+/** Body Z2 `POST /zones` dan Z3 `PUT /zones/{id}` (Modal Edit Zona). */
+export type ZonePayload = {
+  name: string;
+  type: ZoneType;
+  capacity: number;
+};
+
 /** `meta` pada response Z1. */
 export type ZonesMeta = {
   total: number;

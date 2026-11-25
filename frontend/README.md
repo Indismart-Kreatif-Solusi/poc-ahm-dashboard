@@ -60,6 +60,8 @@ Struktur menggabungkan pendekatan type-based dan feature-based.
 ```
 src/
 ├── app/                  Routing dan halaman (App Router)
+│   ├── (app)/            Halaman setelah login (sidebar + header)
+│   └── (auth)/           Halaman autentikasi (tanpa sidebar)
 ├── components/
 │   ├── ui/               Komponen shadcn/ui
 │   ├── layout/           Komponen layout (Sidebar, Header)
@@ -73,7 +75,8 @@ src/
 ├── hooks/                Custom hook umum
 ├── lib/                  API client, utils, constants
 ├── types/                Tipe global
-└── mocks/                Data dummy
+├── mocks/                Data dummy
+└── proxy.ts              Penjaga rute di sisi server (Next.js 16)
 ```
 
 ### Path alias
@@ -107,6 +110,88 @@ Restart `npm run dev` setelah mengubah env.
 2. Data dummy di `src/mocks/<nama>.json`
 3. Service: `fetchWithMock<Tipe>("/endpoint", mockData as Tipe)`
 4. Hook: `useQuery({ queryKey, queryFn })`
+
+## Autentikasi
+
+Halaman login ada di `/login` (grup rute `(auth)`, tanpa sidebar). Alurnya:
+
+1. Form memvalidasi field wajib, lalu memanggil `POST /auth/login` (endpoint A1).
+2. Setelah sukses, sesi disimpan dan pengguna diarahkan ke `/dashboard`.
+3. `src/proxy.ts` menjaga rute `(app)`: belum login → `/login`, sudah login → `/dashboard`.
+
+Penyimpanan sesi (`src/features/auth/session.ts`):
+
+- **localStorage** (`ahm.session`): `access_token`, `refresh_token`, data user, dan `expiresAt`.
+- **Cookie penanda** (`ahm_session=1`): hanya penanda untuk `proxy.ts`, bukan token.
+
+### Kredensial mock
+
+Saat `NEXT_PUBLIC_USE_MOCK=true`, `src/mocks/login-mock.ts` meniru endpoint A1:
+
+| Username       | Password   | Hasil                                   |
+| -------------- | ---------- | --------------------------------------- |
+| `rizky.ananda` | `admin123` | Sukses, redirect ke `/dashboard`        |
+| `locked.admin` | apa saja   | 423 `ACCOUNT_LOCKED`                    |
+| lainnya        | apa saja   | 401 `INVALID_CREDENTIALS`               |
+
+Pesan error dipetakan di `src/features/auth/messages.ts`, jadi teks dari backend
+tidak langsung tampil di layar.
+
+### Logout
+
+Tombol **Keluar (Logout)** ada di halaman `/settings` (`src/features/settings/components/logout-button.tsx`),
+memakai dialog konfirmasi.
+
+Alur (`src/features/auth/hooks/use-logout.ts`):
+
+1. `POST /auth/logout` dengan `refresh_token` (endpoint A3) — best-effort.
+2. **Apa pun hasilnya**, `clearSession()` menghapus localStorage + cookie penanda.
+3. `queryClient.clear()` membuang cache data supaya tidak terbawa ke sesi berikutnya.
+4. Redirect ke `/login`.
+
+`onSettled` dipakai, bukan `onSuccess`: kalau backend tidak menjawab, pengguna
+tetap harus bisa keluar.
+
+### Token pada request lain
+
+`src/lib/api-client.ts` melampirkan `Authorization: Bearer <access_token>` dari
+sesi lokal ke setiap request. Karena sesi disimpan di localStorage, header ini
+hanya terpasang untuk request yang berjalan di browser (semua data saat ini
+diambil lewat React Query di client). Kalau nanti ada server component yang
+butuh data terautentikasi, sesi perlu dipindah ke httpOnly cookie.
+
+### Halaman Pengaturan
+
+`/settings` (`src/app/(app)/settings/page.tsx`) berisi dua kartu:
+
+- **Informasi Pengguna** — `GET /auth/me` (A4) lewat `useAuthMe()`, dipakai bersama sidebar.
+- **Pusat Bantuan** — tiga tautan statis; daftarnya di `src/features/settings/constants.ts`.
+  "Hubungi admin sistem" memakai `mailto:` (ganti `ADMIN_EMAIL` bila alamat resmi sudah ada).
+
+Format "Login terakhir" memakai `formatDateTimeWib()` yang sudah ada.
+
+### Halaman Peta Area
+
+`/area-map` (`src/app/(app)/area-map/page.tsx`) menampilkan denah parkir beserta tiga kartu:
+
+- **Denah Parkir** — gambar floor plan (`public/images/floorplan-parking-lot.png`) dengan overlay
+  polygon zona dan marker kamera. Koordinat di kontrak M1 berupa rasio 0–1, jadi overlay tetap
+  menempel berapa pun ukuran layar. Tombol perbesar membuka denah yang sama di dialog lebar.
+- **Zona** — daftar zona (tipe, kode kamera, isi/kapasitas, progress bar), diurutkan dari
+  utilisasi tertinggi.
+- **Ringkasan** — orang di area (dengan persen) dan jumlah kamera online, plus tautan
+  "Kelola zona & kamera" ke `/live-view`.
+
+Data diambil dari **M1** `GET /map`, **O2** `GET /occupancy/zones?period=live`, dan
+**O1** `GET /occupancy/summary?period=live`. Pembaruan live memakai polling
+`refetchInterval` (belum ada WebSocket R1), sama seperti kartu live lain.
+
+Ambang warna zona: **< 85% aman, 85–89% waspada, ≥ 90% kritis**
+(`RISK_THRESHOLDS` di `src/features/area-map/utils.ts`). Nilai `thresholds` dari response M1
+dipakai lebih dulu bila ada.
+
+Hover atau klik zona menampilkan detail (nama, isi/kapasitas, persen, kamera). Di layar
+kecil detail pindah ke bawah denah agar peta tidak tertutup.
 
 ## Warna Tema
 

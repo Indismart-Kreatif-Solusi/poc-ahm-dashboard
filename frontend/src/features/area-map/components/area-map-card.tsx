@@ -19,7 +19,7 @@ import {
 import { formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-const FLOORPLAN_SRC = "/images/floorplan-basement-p1.jpg";
+const FLOORPLAN_FALLBACK = "/images/floorplan-parking-lot.png";
 
 // Sudut kotak zona di dalam SVG (satuan viewBox denah), kira-kira 3 px saat denah 288 px.
 const ZONE_RADIUS = 12;
@@ -64,8 +64,8 @@ function FloorPlan({ zones, thresholds, activeId, onActiveChange, floorPlan }: F
     >
       {/* Gambar mengisi penuh kotak, jadi koordinat zona (persen) selalu pas di atas denah */}
       <Image
-        src={FLOORPLAN_SRC}
-        alt="Denah parkir Basement P1"
+        src={floorPlan.imageUrl || FLOORPLAN_FALLBACK}
+        alt="Denah parkir"
         fill
         sizes="(min-width: 640px) 288px, 90vw"
         draggable={false}

@@ -1,5 +1,5 @@
 // Titik impor tunggal untuk lapisan API.
-export { request, type RequestOptions } from "./client";
+export { request, send, type RequestOptions, type SendOptions } from "./client";
 export { ApiError, isApiEnvelope, isApiErrorEnvelope, toApiError, unwrapResponse } from "./errors";
 export { asMock } from "./mock";
 export { buildQueryParams, type QueryInput, type QueryParams } from "./params";
