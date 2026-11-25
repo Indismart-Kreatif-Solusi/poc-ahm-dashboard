@@ -17,7 +17,11 @@ export async function getAreaMap(params?: QueryInput): Promise<AreaMapData> {
   return {
     floor: data.floor.name,
     updatedAt: data.updated_at,
-    floorPlan: { width: data.floor_plan.width, height: data.floor_plan.height },
+    floorPlan: {
+      imageUrl: data.floor_plan.image_url,
+      width: data.floor_plan.width,
+      height: data.floor_plan.height,
+    },
     // Ambang dibaca dari response supaya warna zona ikut aturan backend.
     thresholds: {
       warning: data.thresholds.warning_pct,
