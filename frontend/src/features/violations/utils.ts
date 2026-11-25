@@ -10,7 +10,7 @@ const TIME_ZONE = "Asia/Jakarta";
 
 // Timestamp kontrak selalu ISO 8601 dengan offset +07:00, jadi jam WIB
 // bisa dibaca langsung dari dua digit setelah "T".
-const hourOf = (iso: string) => Number(iso.slice(11, 13));
+export const hourOf = (iso: string) => Number(iso.slice(11, 13));
 
 /** "2026-11-16T17:00:00+07:00" menjadi "17" */
 export const hourLabel = (iso: string) => iso.slice(11, 13);

@@ -2,15 +2,15 @@
 
 import { Image as ImageIcon, ShieldAlert } from "lucide-react";
 
+import { CardError } from "@/components/shared/card-error";
 import { DashboardCard } from "@/components/shared/dashboard-card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDetections } from "@/features/detection-history/hooks/use-detections";
-import { CardError } from "@/features/live-view/components/card-error";
 import { useReferenceNow } from "@/features/live-view/hooks/use-reference-now";
-import { formatClockSeconds, formatRelative } from "@/features/live-view/utils";
+import { formatRelative } from "@/features/live-view/utils";
 import { useOccupancyZones } from "@/features/occupancy/hooks/use-occupancy-zones";
-import { formatNumber } from "@/lib/format";
+import { formatClockSeconds, formatNumber } from "@/lib/format";
 
 type LatestViolationCardProps = {
   zoneId: number | null;

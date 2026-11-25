@@ -1,0 +1,15 @@
+{
+  "success": true,
+  "data": {
+    "group_by": "camera",
+    "total": 19,
+    "items": [
+      { "key": 1, "label": "CAM-01 Ramp Masuk", "count": 7, "pct": 36.8 },
+      { "key": 2, "label": "CAM-02 Area Tengah A", "count": 4, "pct": 21.1 },
+      { "key": 6, "label": "CAM-06 Gerbang Keluar", "count": 3, "pct": 15.8 },
+      { "key": 3, "label": "CAM-03 Area Tengah B", "count": 2, "pct": 10.5 },
+      { "key": 4, "label": "CAM-04 Blok Utara", "count": 2, "pct": 10.5 },
+      { "key": 5, "label": "CAM-05 Blok Selatan", "count": 1, "pct": 5.3 }
+    ]
+  }
+}

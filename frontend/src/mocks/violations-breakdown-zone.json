@@ -1,0 +1,14 @@
+{
+  "success": true,
+  "data": {
+    "group_by": "zone",
+    "total": 19,
+    "items": [
+      { "key": 2, "label": "Ramp Masuk", "count": 7, "pct": 36.8 },
+      { "key": 1, "label": "Area Tengah", "count": 6, "pct": 31.6 },
+      { "key": 4, "label": "Gerbang Keluar", "count": 3, "pct": 15.8 },
+      { "key": 3, "label": "Blok Utara", "count": 2, "pct": 10.5 },
+      { "key": 5, "label": "Blok Selatan", "count": 1, "pct": 5.3 }
+    ]
+  }
+}

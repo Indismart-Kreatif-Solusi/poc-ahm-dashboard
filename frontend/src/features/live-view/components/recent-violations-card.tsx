@@ -6,8 +6,8 @@ import Link from "next/link";
 import { DashboardCard } from "@/components/shared/dashboard-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDetections } from "@/features/detection-history/hooks/use-detections";
-import { CardError } from "@/features/live-view/components/card-error";
-import { todayWib } from "@/features/live-view/utils";
+import { CardError } from "@/components/shared/card-error";
+import { todayWib } from "@/lib/clock";
 import { formatClock, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 

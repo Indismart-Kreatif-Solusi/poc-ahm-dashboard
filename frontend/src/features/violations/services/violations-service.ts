@@ -3,9 +3,11 @@ import type {
   ViolationsSummary,
   ViolationsTimeseries,
 } from "@/features/violations/types";
-import { asMock, type QueryInput } from "@/lib/api";
+import { asMock, type BreakdownGroupBy, type QueryInput } from "@/lib/api";
 import { fetchWithMock } from "@/lib/fetcher";
+import mockBreakdownCamera from "@/mocks/violations-breakdown-camera.json";
 import mockBreakdownType from "@/mocks/violations-breakdown-type.json";
+import mockBreakdownZone from "@/mocks/violations-breakdown-zone.json";
 import mockSummary from "@/mocks/violations-summary.json";
 import mockTimeseries from "@/mocks/violations-timeseries.json";
 
@@ -31,14 +33,23 @@ export function getViolationsTimeseries(params?: QueryInput) {
   );
 }
 
+/** Data mock per nilai `group_by`; nilainya sama dengan yang dikirim ke backend. */
+const BREAKDOWN_MOCKS: Record<BreakdownGroupBy, unknown> = {
+  type: mockBreakdownType,
+  zone: mockBreakdownZone,
+  camera: mockBreakdownCamera,
+};
+
 /**
  * V3 — rekap pelanggaran per jenis/zona/kamera.
- * Mock baru tersedia untuk `group_by=type` (dipakai dashboard).
+ * `group_by` wajib di kontrak; default `type` dipakai donut dashboard.
  */
 export function getViolationsBreakdown(params?: QueryInput) {
+  const groupBy = params?.groupBy ?? "type";
+
   return fetchWithMock<ViolationBreakdown>(
     BREAKDOWN_ENDPOINT,
-    asMock<ViolationBreakdown>(mockBreakdownType),
-    params,
+    asMock<ViolationBreakdown>(BREAKDOWN_MOCKS[groupBy]),
+    { ...params, groupBy },
   );
 }
