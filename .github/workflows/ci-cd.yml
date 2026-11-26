@@ -1,0 +1,271 @@
+name: CI/CD Pipeline - POC AHM Dashboard
+
+on:
+  push:
+    branches: [develop, main, feature/ci-cd-pipeline]
+  pull_request:
+    branches: [develop, main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  security-events: write
+
+env:
+  PYTHON_VERSION: "3.13"
+  NODE_VERSION: "20"
+
+jobs:
+  # =========================================================================
+  # STAGE 1: SHIFT-LEFT SECURITY SCANNING (SOFT FAIL)
+  # =========================================================================
+  security-scan:
+    name: Shift-Left Security Scan
+    runs-on: [self-hosted, lci-dev-server]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret Scanning (Gitleaks CLI)
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/path" zricethezav/gitleaks:latest detect \
+            --source="/path" \
+            --verbose \
+            --redact
+
+      - name: Vulnerability & Misconfig Scan (Trivy FS - Soft Fail)
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          scanners: "vuln,misconfig"
+          severity: "CRITICAL,HIGH"
+          format: "table"
+          exit-code: "0"
+
+  # =========================================================================
+  # STAGE 2: PATH DETECTION
+  # =========================================================================
+  detect-changes:
+    name: Detect Workspace Changes
+    runs-on: [self-hosted, lci-dev-server]
+    needs: security-scan
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Filter changed paths
+        uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            backend:
+              - 'backend/**'
+              - '.github/workflows/*.yml'
+              - 'docker-compose.prod.yml'
+            frontend:
+              - 'frontend/**'
+              - '.github/workflows/*.yml'
+              - 'docker-compose.prod.yml'
+
+  # =========================================================================
+  # STAGE 3A: BACKEND CI (Self-Hosted VPS Runner)
+  # =========================================================================
+  backend-ci:
+    name: Backend Test & Build Validation
+    runs-on: [self-hosted, lci-dev-server]
+    needs: [security-scan, detect-changes]
+    if: needs.detect-changes.outputs.backend == 'true'
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_dummy_password
+          POSTGRES_DB: ahm_dashboard_test
+        ports:
+          - "127.0.0.1:15432:5432"
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql+psycopg://ci_user:ci_dummy_password@127.0.0.1:15432/ahm_dashboard_test
+      FRONTEND_HOST: http://localhost:3000
+      SECRET_KEY: ci-dummy-secret-key-not-for-production
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+          cache-dependency-path: "backend/requirements.txt"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Validate Alembic Migrations
+        run: |
+          alembic upgrade head
+          alembic check || echo "::warning::Perubahan models.py belum di-autogenerate ke alembic/versions/"
+
+      - name: Smoke Test FastAPI App Import
+        run: python -c "from app.main import app; print('FastAPI app loaded:', app.title)"
+
+      - name: Docker Build & Image Scan (Soft Fail)
+        run: |
+          IMAGE_TAG="poc-ahm-backend:ci-${{ github.sha }}"
+          trap "docker rmi -f ${IMAGE_TAG} >/dev/null 2>&1 || true" EXIT
+
+          docker build -t "${IMAGE_TAG}" .
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image \
+            --scanners vuln \
+            --severity CRITICAL,HIGH \
+            --exit-code 0 \
+            "${IMAGE_TAG}"
+
+      - name: Prune Docker Build Cache
+        if: always()
+        run: docker builder prune --keep-storage=2GB -f
+
+  # =========================================================================
+  # STAGE 3B: FRONTEND CI (Self-Hosted VPS Runner - Paralel)
+  # =========================================================================
+  frontend-ci:
+    name: Frontend Lint, Typecheck & Build Validation
+    runs-on: [self-hosted, lci-dev-server]
+    needs: [security-scan, detect-changes]
+    if: needs.detect-changes.outputs.frontend == 'true'
+    defaults:
+      run:
+        working-directory: frontend
+
+    env:
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api
+      NEXT_PUBLIC_APP_NAME: AHM Safety Dashboard
+      NEXT_PUBLIC_USE_MOCK: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: "frontend/package-lock.json"
+
+      - name: Install, Lint & Build
+        run: |
+          npm ci
+          npm run lint
+          npx tsc --noEmit
+          npm run build
+
+      - name: Docker Build & Image Scan (Soft Fail)
+        if: hashFiles('frontend/Dockerfile') != ''
+        run: |
+          IMAGE_TAG="poc-ahm-frontend:ci-${{ github.sha }}"
+          trap "docker rmi -f ${IMAGE_TAG} >/dev/null 2>&1 || true" EXIT
+
+          docker build \
+            --build-arg NEXT_PUBLIC_API_URL=${{ env.NEXT_PUBLIC_API_URL }} \
+            --build-arg NEXT_PUBLIC_APP_NAME="${{ env.NEXT_PUBLIC_APP_NAME }}" \
+            --build-arg NEXT_PUBLIC_USE_MOCK=${{ env.NEXT_PUBLIC_USE_MOCK }} \
+            -t "${IMAGE_TAG}" .
+
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image \
+            --scanners vuln \
+            --severity CRITICAL,HIGH \
+            --exit-code 0 \
+            "${IMAGE_TAG}"
+
+      - name: Prune Docker Build Cache
+        if: always()
+        run: docker builder prune --keep-storage=2GB -f
+
+  # =========================================================================
+  # STAGE 4: CONTINUOUS DEPLOYMENT (EPHEMERAL ENV + 2-GENERATION IMAGE ROTATION)
+  # =========================================================================
+  deploy-vps:
+    name: Deploy to VPS (main)
+    runs-on: [self-hosted, lci-dev-server]
+    needs: [security-scan, detect-changes, backend-ci, frontend-ci]
+    if: >-
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      needs.security-scan.result == 'success' &&
+      (needs.backend-ci.result == 'success' || needs.backend-ci.result == 'skipped') &&
+      (needs.frontend-ci.result == 'success' || needs.frontend-ci.result == 'skipped')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Sync Latest Code to Deployment Directory
+        run: |
+          rsync -a --delete --exclude='.git' --exclude='.env' ./ /opt/poc-ahm/
+
+      - name: Rotate Images, Build & Restart Production Containers
+        working-directory: /opt/poc-ahm
+        env:
+          PROD_ENV: ${{ secrets.PROD_ENV }}
+        run: |
+          trap "rm -f /opt/poc-ahm/.env" EXIT
+
+          printf "%s\n" "$PROD_ENV" > /opt/poc-ahm/.env
+          chmod 600 /opt/poc-ahm/.env
+
+          OLD_BE_PREV=$(docker images -q poc-ahm-backend:previous)
+          OLD_FE_PREV=$(docker images -q poc-ahm-frontend:previous)
+
+          if docker image inspect poc-ahm-backend:latest >/dev/null 2>&1; then
+            docker tag poc-ahm-backend:latest poc-ahm-backend:previous
+          fi
+          if docker image inspect poc-ahm-frontend:latest >/dev/null 2>&1; then
+            docker tag poc-ahm-frontend:latest poc-ahm-frontend:previous
+          fi
+
+          docker compose -f docker-compose.prod.yml build
+          docker compose -f docker-compose.prod.yml up -d --remove-orphans
+
+          NEW_BE_PREV=$(docker images -q poc-ahm-backend:previous)
+          if [ -n "$OLD_BE_PREV" ] && [ "$OLD_BE_PREV" != "$NEW_BE_PREV" ]; then
+            docker rmi "$OLD_BE_PREV" >/dev/null 2>&1 || true
+          fi
+
+          NEW_FE_PREV=$(docker images -q poc-ahm-frontend:previous)
+          if [ -n "$OLD_FE_PREV" ] && [ "$OLD_FE_PREV" != "$NEW_FE_PREV" ]; then
+            docker rmi "$OLD_FE_PREV" >/dev/null 2>&1 || true
+          fi
+
+          docker builder prune --keep-storage=2GB -f
+
+      - name: Health Check Backend & Frontend
+        run: |
+          sleep 5
+          curl -sf http://127.0.0.1:8020/docs > /dev/null
+          curl -sf http://127.0.0.1:3020 > /dev/null

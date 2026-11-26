@@ -1,15 +1,13 @@
-# docker-compose.prod.yml (Khusus VPS)
 services:
   db:
     image: postgres:16-alpine
     container_name: ahm-postgres-prod
     restart: unless-stopped
+    command: postgres -c shared_buffers=128MB -c max_connections=50
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
-      command: postgres -c shared_buffers=128MB -c max_connections=50
-    # Sengaja TANPA bagian 'ports:' agar DB 100% terisolasi di internal network
     volumes:
       - db-data-prod:/var/lib/postgresql/data
     networks:
@@ -21,7 +19,7 @@ services:
       driver: "json-file"
       options:
         max-size: "10m"
-        max-file: "3
+        max-file: "3"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
@@ -29,6 +27,7 @@ services:
       retries: 10
 
   backend:
+    image: poc-ahm-backend:latest
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -40,12 +39,10 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       FRONTEND_HOST: ${FRONTEND_HOST}
     ports:
-      # Bind ke 127.0.0.1 agar tidak bypass UFW, lalu di-proxy oleh Nginx
-      - "127.0.0.1:${BACKEND_PORT:-8010}:8000"
+      - "127.0.0.1:${BACKEND_PORT:-8020}:8000"
     depends_on:
       db:
         condition: service_healthy
-    # Tanpa bind-mount ./app dan menggunakan 'fastapi run' (bawaan CMD Dockerfile)
     networks:
       - ahm-network
     mem_limit: 512m
@@ -58,6 +55,7 @@ services:
         max-file: "3"
 
   frontend:
+    image: poc-ahm-frontend:latest
     build:
       context: ./frontend
       dockerfile: Dockerfile
@@ -68,7 +66,7 @@ services:
     container_name: ahm-frontend-prod
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${FRONTEND_PORT:-3010}:3000"
+      - "127.0.0.1:${FRONTEND_PORT:-3020}:3000"
     depends_on:
       - backend
     networks:
