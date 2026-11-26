@@ -26,12 +26,16 @@ export function AppShell({ children }: AppShellProps) {
       <div className="flex h-14 items-center justify-between border-b bg-card px-4 lg:hidden">
         <AhmLogo />
         <Button
+          type="button"
           variant="ghost"
-          size="icon"
+          size="icon-lg"
+          className="size-11 text-brand-navy"
           aria-label="Buka menu"
+          aria-controls="mobile-navigation"
+          aria-expanded={menuOpen}
           onClick={() => setMenuOpen(true)}
         >
-          <Menu />
+          <Menu className="size-5" aria-hidden="true" />
         </Button>
       </div>
 
@@ -48,6 +52,7 @@ export function AppShell({ children }: AppShellProps) {
           )}
         />
         <aside
+          id="mobile-navigation"
           className={cn(
             "absolute inset-y-0 left-0 w-64 bg-background p-4 transition-transform",
             menuOpen ? "translate-x-0" : "-translate-x-full",
