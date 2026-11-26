@@ -2,7 +2,7 @@ name: CI/CD Pipeline - POC AHM Dashboard
 
 on:
   push:
-    branches: [develop, main, feature/ci-cd-pipeline]
+    branches: [develop, main]
   pull_request:
     branches: [develop, main]
   workflow_dispatch:
