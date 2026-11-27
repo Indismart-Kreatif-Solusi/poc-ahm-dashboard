@@ -1,7 +1,7 @@
 services:
   db:
     image: postgres:16-alpine
-    container_name: ahm-postgres-prod
+    container_name: ahm-postgres-${APP_ENV:-prod}
     restart: unless-stopped
     command: postgres -c shared_buffers=128MB -c max_connections=50
     environment:
@@ -9,7 +9,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
-      - db-data-prod:/var/lib/postgresql/data
+      - db-data:/var/lib/postgresql/data
     networks:
       - ahm-network
     mem_limit: 512m
@@ -27,11 +27,11 @@ services:
       retries: 10
 
   backend:
-    image: poc-ahm-backend:latest
+    image: poc-ahm-backend:${APP_ENV:-prod}-latest
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: ahm-backend-prod
+    container_name: ahm-backend-${APP_ENV:-prod}
     restart: unless-stopped
     env_file:
       - .env
@@ -55,7 +55,7 @@ services:
         max-file: "3"
 
   frontend:
-    image: poc-ahm-frontend:latest
+    image: poc-ahm-frontend:${APP_ENV:-prod}-latest
     build:
       context: ./frontend
       dockerfile: Dockerfile
@@ -63,7 +63,7 @@ services:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
         NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME}
         NEXT_PUBLIC_USE_MOCK: "false"
-    container_name: ahm-frontend-prod
+    container_name: ahm-frontend-${APP_ENV:-prod}
     restart: unless-stopped
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-3020}:3000"
@@ -81,10 +81,10 @@ services:
         max-file: "3"
 
 volumes:
-  db-data-prod:
-    name: ahm_dashboard_pgdata_prod
+  db-data:
+    name: ahm_dashboard_pgdata_${APP_ENV:-prod}
 
 networks:
   ahm-network:
-    name: ahm_dashboard_network_prod
+    name: ahm_dashboard_network_${APP_ENV:-prod}
     driver: bridge
