@@ -1,0 +1,28 @@
+services:
+  db-test:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ci_user
+      POSTGRES_PASSWORD: ci_dummy_password
+      POSTGRES_DB: ahm_dashboard_test
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ci_user -d ahm_dashboard_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend-test:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    depends_on:
+      db-test:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://ci_user:ci_dummy_password@db-test:5432/ahm_dashboard_test
+      FRONTEND_HOST: http://localhost:3000
+      SECRET_KEY: ci-dummy-secret-key-not-for-production
+    command: >-
+      sh -c "if command -v uv >/dev/null 2>&1 && [ -f uv.lock ]; then
+      uv run alembic upgrade head && uv run pytest -v;
+      else alembic upgrade head && pytest -v; fi"
