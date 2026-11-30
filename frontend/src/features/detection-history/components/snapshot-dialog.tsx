@@ -46,7 +46,7 @@ export function SnapshotDialog({ detectionId, onClose }: SnapshotDialogProps) {
           <Skeleton className="aspect-video w-full rounded-xl" />
         ) : (
           <>
-            <SnapshotImage detection={d} />
+            <SnapshotImage key={d.id} detection={d} />
 
             <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-xs sm:grid-cols-4">
               <Info label="Waktu" value={`${formatDateTimeSeconds(d.detected_at)} WIB`} />
@@ -65,42 +65,69 @@ export function SnapshotDialog({ detectionId, onClose }: SnapshotDialogProps) {
 }
 
 /**
+ * Posisi foto di dalam bingkai 16:9 saat memakai `object-contain`.
+ *
+ * Foto dengan rasio berbeda dari bingkai menyisakan ruang kosong (letterbox),
+ * jadi kotak deteksi ikut digeser & diskalakan supaya tetap menempel di objek.
+ */
+function letterbox(imageRatio: number) {
+  const frameRatio = 16 / 9;
+
+  if (imageRatio > frameRatio) {
+    const height = frameRatio / imageRatio;
+    return { left: 0, top: (1 - height) / 2, width: 1, height };
+  }
+
+  const width = imageRatio / frameRatio;
+  return { left: (1 - width) / 2, top: 0, width, height: 1 };
+}
+
+/**
  * Gambar snapshot + kotak deteksi.
  *
- * URL snapshot dari backend berupa signed URL yang bisa kedaluwarsa, jadi
- * kegagalan muat gambar ditangani di sini (bukan dibiarkan jadi ikon rusak).
+ * Foto diambil dari path yang disimpan backend (nanti: object MinIO), jadi
+ * seluruh isi foto ditampilkan tanpa dipotong. URL-nya bisa kedaluwarsa,
+ * karena itu kegagalan muat gambar ditangani di sini, bukan jadi ikon rusak.
  */
 function SnapshotImage({ detection }: { detection: DetectionDetail }) {
   const [failed, setFailed] = useState(false);
+  // Rasio asli foto; dipakai agar foto tidak terpotong dan kotak deteksi presisi.
+  const [ratio, setRatio] = useState<number | null>(null);
   const showImage = Boolean(detection.snapshot_url) && !failed;
+  const frame = ratio ? letterbox(ratio) : null;
 
   return (
-    <div className="relative aspect-video overflow-hidden rounded-xl bg-brand-navy">
+    <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-brand-navy">
       {showImage ? (
         <>
           {/* eslint-disable-next-line @next/next/no-img-element -- URL signed dari backend, domain dinamis */}
           <img
             src={detection.snapshot_url ?? ""}
             alt={`Snapshot ${detection.event_code}`}
-            className="size-full object-cover"
+            className="size-full object-contain"
+            onLoad={(event) => {
+              const { naturalWidth, naturalHeight } = event.currentTarget;
+              if (naturalWidth && naturalHeight) setRatio(naturalWidth / naturalHeight);
+            }}
             onError={() => setFailed(true)}
           />
-          {detection.bounding_boxes.map((box, index) => (
-            <div
-              key={index}
-              className="absolute rounded-sm border-2 border-status-danger"
-              style={{
-                left: `${box.x * 100}%`,
-                top: `${box.y * 100}%`,
-                width: `${box.w * 100}%`,
-                height: `${box.h * 100}%`,
-              }}
-            >
-              <span className="absolute -top-5 left-0 rounded-sm bg-status-danger px-1 text-[10px] font-medium whitespace-nowrap text-white">
-                {box.label} · {Math.round(detection.confidence * 100)}%
-              </span>
-            </div>
-          ))}
+          {frame &&
+            detection.bounding_boxes.map((box, index) => (
+              <div
+                key={index}
+                className="absolute rounded-sm border-2 border-status-danger"
+                style={{
+                  left: `${(frame.left + box.x * frame.width) * 100}%`,
+                  top: `${(frame.top + box.y * frame.height) * 100}%`,
+                  width: `${box.w * frame.width * 100}%`,
+                  height: `${box.h * frame.height * 100}%`,
+                }}
+              >
+                <span className="absolute -top-5 left-0 rounded-sm bg-status-danger px-1 text-[10px] font-medium whitespace-nowrap text-white">
+                  {box.label} · {Math.round(detection.confidence * 100)}%
+                </span>
+              </div>
+            ))}
         </>
       ) : (
         <div className="flex size-full flex-col items-center justify-center gap-2 text-white/60">
