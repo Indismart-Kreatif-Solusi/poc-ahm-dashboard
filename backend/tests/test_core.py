@@ -1,12 +1,12 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 from starlette.responses import JSONResponse
 
 from app.core.envelope import ok
 from app.core.errors import error_json
-from app.core.time import iso_wib, to_wib
+from app.core.time import iso_wib, to_wib, wib_day, wib_day_bounds
 
 
 def _json_body(response: JSONResponse) -> dict:
@@ -59,3 +59,15 @@ def test_iso_wib_drops_microseconds():
 def test_to_wib_rejects_naive_datetime():
     with pytest.raises(ValueError, match="timezone-aware"):
         to_wib(datetime(2026, 1, 1))
+
+
+def test_wib_day_bounds_are_utc_half_open_range():
+    start, end = wib_day_bounds(date(2026, 11, 25))
+
+    assert start == datetime(2026, 11, 24, 17, 0, tzinfo=UTC)
+    assert end == datetime(2026, 11, 25, 17, 0, tzinfo=UTC)
+
+
+def test_wib_day_uses_jakarta_date():
+    assert wib_day(datetime(2026, 11, 24, 16, 59, tzinfo=UTC)) == date(2026, 11, 24)
+    assert wib_day(datetime(2026, 11, 24, 17, 0, tzinfo=UTC)) == date(2026, 11, 25)
