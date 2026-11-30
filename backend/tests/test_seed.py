@@ -13,6 +13,53 @@ def _count(session: Session, model) -> int:
     return session.execute(select(func.count()).select_from(model)).scalar_one()
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("ADMIN_USERNAME", "  ", "ADMIN_USERNAME"),
+        ("ADMIN_PASSWORD", "", "ADMIN_PASSWORD"),
+        ("VIEWER_USERNAME", "", "VIEWER_USERNAME"),
+        ("VIEWER_PASSWORD", "  ", "VIEWER_PASSWORD"),
+        ("ADMIN_USERNAME", "x" * 51, "ADMIN_USERNAME"),
+        ("VIEWER_USERNAME", "x" * 51, "VIEWER_USERNAME"),
+        ("ADMIN_PASSWORD", "x" * 201, "ADMIN_PASSWORD"),
+        ("ADMIN_USERNAME", "broken\0name", "ADMIN_USERNAME"),
+        ("VIEWER_USERNAME", "broken\0name", "VIEWER_USERNAME"),
+        ("VIEWER_PASSWORD", "x" * 201, "VIEWER_PASSWORD"),
+        ("VIEWER_USERNAME", " ADMIN ", "harus berbeda"),
+        ("ADMIN_PASSWORD", "not-usable\0", "ADMIN_PASSWORD"),
+        ("VIEWER_PASSWORD", "not-usable\0", "VIEWER_PASSWORD"),
+    ],
+)
+def test_seed_rejects_invalid_bootstrap_credentials_before_queries(monkeypatch, field, value, message):
+    def no_database(*args, **kwargs):
+        pytest.fail("Invalid seed credentials must be rejected before touching the database")
+
+    monkeypatch.setattr(seed.settings, field, value)
+    monkeypatch.setattr(Session, "execute", no_database)
+    with Session() as session, pytest.raises(ValueError, match=message):
+        seed.seed(session)
+
+
+def test_seed_cli_requires_bootstrap_credentials_but_not_jwt(session, monkeypatch):
+    from app.core.security import verify_password
+    from app.models import User
+
+    monkeypatch.setattr(seed.settings, "JWT_SECRET", "")
+    monkeypatch.setattr(seed.settings, "ADMIN_USERNAME", " first-admin ")
+    monkeypatch.setattr(seed.settings, "ADMIN_PASSWORD", "middle\0allowed")
+    monkeypatch.setattr(seed.settings, "VIEWER_USERNAME", "first-viewer")
+    monkeypatch.setattr(seed, "engine", session.connection())
+
+    seed.main()
+
+    admin = session.execute(select(User).where(col(User.username) == "first-admin")).scalar_one()
+    viewer = session.execute(select(User).where(col(User.username) == "first-viewer")).scalar_one()
+    assert admin.role == "admin"
+    assert verify_password("middle\0allowed", admin.password_hash)
+    assert viewer.role == "viewer"
+
+
 def test_seed_first_run_creates_floor_zones_cameras(session: Session) -> None:
     assert seed.seed(session) == (1, 5, 6)
 
@@ -84,6 +131,233 @@ def test_seed_raises_when_camera_zone_missing(
     monkeypatch.setattr(seed, "CAMERAS", [bad_camera])
 
     with pytest.raises(RuntimeError, match="Tidak Ada"):
+        seed.seed(session)
+
+    session.rollback()
+
+
+def test_seed_creates_admin(session):
+    from app.config import settings
+    from app.core.security import verify_password
+    from app.core.time import iso_wib
+    from app.models import User
+
+    seed.seed(session)
+
+    user = session.execute(
+        select(User).where(func.lower(col(User.username)) == settings.ADMIN_USERNAME.lower())
+    ).scalars().one()
+    assert user.role == "admin"
+    assert user.is_active is True
+    assert verify_password(settings.ADMIN_PASSWORD, user.password_hash)
+    assert iso_wib(user.last_login_at) == "2026-11-16T07:58:00+07:00"
+
+
+def test_seed_preserves_existing_admin_credentials_and_state(session):
+    from app.config import settings
+    from app.core.security import hash_password, verify_password
+    from app.models import User
+
+    session.add(
+        User(
+            username=settings.ADMIN_USERNAME,
+            password_hash=hash_password("lama"),
+            full_name="Admin Lama",
+            role="viewer",
+            position="Safety Officer",
+            shift="Shift 2",
+            is_active=False,
+        )
+    )
+    session.commit()
+
+    seed.seed(session)
+
+    user = session.execute(
+        select(User).where(
+            func.lower(col(User.username)) == settings.ADMIN_USERNAME.lower()
+        )
+    ).scalars().one()
+    assert verify_password("lama", user.password_hash)
+    assert not verify_password(settings.ADMIN_PASSWORD, user.password_hash)
+    assert user.role == "viewer"
+    assert user.is_active is False
+    assert user.full_name == "Admin Lama"
+
+
+def test_seed_creates_viewer(session):
+    from app.config import settings
+    from app.core.security import verify_password
+    from app.models import User
+
+    seed.seed(session)
+
+    user = session.execute(
+        select(User).where(
+            func.lower(col(User.username)) == settings.VIEWER_USERNAME.lower()
+        )
+    ).scalars().one()
+    assert user.role == "viewer"
+    assert user.is_active is True
+    assert user.last_login_at is None
+    assert verify_password(settings.VIEWER_PASSWORD, user.password_hash)
+
+
+def test_seed_does_not_duplicate_viewer(session):
+    from app.config import settings
+    from app.models import User
+
+    seed.seed(session)
+    seed.seed(session)
+
+    count = session.execute(
+        select(func.count())
+        .select_from(User)
+        .where(func.lower(col(User.username)) == settings.VIEWER_USERNAME.lower())
+    ).scalar_one()
+    assert count == 1
+
+
+def test_seed_preserves_password_and_active_session_when_config_changes(
+    session, client, monkeypatch
+):
+    from app.config import settings
+    from app.core.security import verify_password
+    from app.models import User
+
+    seed.seed(session)
+    admin = session.execute(
+        select(User).where(
+            func.lower(col(User.username)) == settings.ADMIN_USERNAME.lower()
+        )
+    ).scalars().one()
+    old_password = settings.ADMIN_PASSWORD
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"username": settings.ADMIN_USERNAME, "password": old_password},
+    )
+    assert login.status_code == 200
+    tokens = login.json()["data"]
+
+    monkeypatch.setattr(settings, "ADMIN_PASSWORD", "password-baru")
+    seed.seed(session)
+
+    session.refresh(admin)
+    assert not verify_password("password-baru", admin.password_hash)
+    assert verify_password(old_password, admin.password_hash)
+    me = client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {tokens['access_token']}"},
+    )
+    assert me.status_code == 200
+    refreshed = client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
+    )
+    assert refreshed.status_code == 200
+
+
+def test_seed_preserves_disabled_account_and_its_session(session, client):
+    from app.config import settings
+    from app.models import User
+
+    seed.seed(session)
+    admin = session.execute(
+        select(User).where(
+            func.lower(col(User.username)) == settings.ADMIN_USERNAME.lower()
+        )
+    ).scalars().one()
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"username": settings.ADMIN_USERNAME, "password": settings.ADMIN_PASSWORD},
+    )
+    assert login.status_code == 200
+    tokens = login.json()["data"]
+    admin.is_active = False
+    session.commit()
+
+    seed.seed(session)
+
+    session.refresh(admin)
+    assert admin.is_active is False
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+
+    # Direct reactivation is test setup, not an account-management feature.
+    admin.is_active = True
+    session.commit()
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
+    response = client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
+    )
+    assert response.status_code == 200
+
+
+def test_seed_keeps_refresh_tokens_when_password_unchanged(session):
+    import uuid
+    from datetime import timedelta
+
+    from app.config import settings
+    from app.core.time import now_utc
+    from app.models import RefreshToken, User
+
+    seed.seed(session)
+    admin = session.execute(
+        select(User).where(
+            func.lower(col(User.username)) == settings.ADMIN_USERNAME.lower()
+        )
+    ).scalars().one()
+    token = RefreshToken(
+        user_id=admin.id,
+        jti=uuid.uuid4(),
+        expires_at=now_utc() + timedelta(days=1),
+    )
+    session.add(token)
+    session.commit()
+
+    seed.seed(session)
+
+    session.expire_all()
+    row = session.execute(select(RefreshToken)).scalars().one()
+    assert row.revoked_at is None
+
+
+def test_seed_validates_zone_even_when_camera_name_exists(
+    session, zone_factory, camera_factory, monkeypatch
+) -> None:
+    bad_camera = dict(seed.CAMERAS[0])
+    bad_camera["zone"] = "Tidak Ada"
+    monkeypatch.setattr(seed, "CAMERAS", [bad_camera])
+
+    zone = zone_factory(name="Ramp Masuk")
+    camera_factory(zone, code="CAM-99", name=bad_camera["name"])
+
+    with pytest.raises(RuntimeError, match="Tidak Ada"):
+        seed.seed(session)
+
+    session.rollback()
+
+
+def test_seed_skips_existing_camera_by_name_with_different_code(
+    session: Session, zone_factory, camera_factory
+) -> None:
+    zone = zone_factory(name="Ramp Masuk")
+    camera_factory(zone, code="CAM-99", name="CAM-01 Ramp Masuk")
+
+    assert seed.seed(session) == (1, 4, 5)
+
+    codes = session.execute(
+        select(col(Camera.code)).order_by(col(Camera.code))
+    ).scalars().all()
+    assert "CAM-99" in codes
+    assert "CAM-01" not in codes
+
+
+def test_seed_rejects_invalid_polygon(session, monkeypatch) -> None:
+    bad_zone = dict(seed.ZONES[0])
+    bad_zone["shape"] = [[0.1, 0.1], [0.2, 0.2]]
+    monkeypatch.setattr(seed, "ZONES", [bad_zone])
+
+    with pytest.raises(ValueError, match="minimal 3 titik"):
         seed.seed(session)
 
     session.rollback()

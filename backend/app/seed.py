@@ -1,4 +1,4 @@
-"""Seed master `floors`, `zones`, dan `cameras`."""
+"""Seed master `floors`, `zones`, `cameras`, dan akun admin/viewer."""
 
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -8,8 +8,11 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from sqlmodel import col
 
+from app.config import settings
+from app.core.security import hash_password
 from app.database import engine
-from app.models import Camera, Floor, Zone
+from app.models import Camera, Floor, User, Zone
+from app.services.master import lock_camera_codes
 
 
 class FloorSeed(TypedDict):
@@ -48,8 +51,8 @@ FLOOR: FloorSeed = {
     "sort_order": 0,
 }
 
-# Urutan mengikuti kontrak Z1 (GET /zones). `shape` = array titik [x, y]
-# relatif 0-1 terhadap gambar denah, disalin dari mocks/map.json frontend.
+# `shape` = array titik [x, y] relatif 0-1 terhadap gambar denah.
+# Frontend memakai {type: "polygon", points: [...]}; backend menyimpan points saja.
 ZONES: list[ZoneSeed] = [
     {
         "name": "Area Tengah",
@@ -158,7 +161,69 @@ CAMERAS: list[CameraSeed] = [
 ]
 
 
+def validate_polygon(shape: list[list[float]]) -> None:
+    """Validasi bentuk di boundary tulis, bukan di CHECK constraint DB."""
+    if not isinstance(shape, list) or len(shape) < 3:
+        raise ValueError("shape zona minimal 3 titik")
+    for point in shape:
+        if not isinstance(point, list) or len(point) != 2:
+            raise ValueError("setiap titik shape harus [x, y]")
+        x, y = point
+        if not all(
+            isinstance(value, (int, float)) and 0 <= value <= 1 for value in (x, y)
+        ):
+            raise ValueError("koordinat shape harus 0..1")
+
+
+ADMIN_FULL_NAME = "Administrator"
+ADMIN_POSITION = "Safety Officer"
+ADMIN_SHIFT = "Shift 2"
+ADMIN_LAST_LOGIN = datetime(2026, 11, 16, 0, 58, tzinfo=UTC)
+
+VIEWER_FULL_NAME = "Viewer"
+VIEWER_POSITION = "Safety Officer"
+VIEWER_SHIFT = "Shift 2"
+
+
+def _ensure_user(
+    session: Session,
+    *,
+    username: str,
+    password: str,
+    role: str,
+    full_name: str,
+    position: str,
+    shift: str,
+    last_login_at: datetime | None,
+) -> None:
+    username = username.strip()
+    existing = (
+        session.execute(
+            select(User)
+            .where(func.lower(User.username) == username.lower())
+            .with_for_update()
+        )
+        .scalars()
+        .first()
+    )
+    if existing is None:
+        session.add(
+            User(
+                username=username,
+                password_hash=hash_password(password),
+                full_name=full_name,
+                role=role,
+                position=position,
+                shift=shift,
+                is_active=True,
+                last_login_at=last_login_at,
+            )
+        )
+        return
+
+
 def seed(session: Session) -> tuple[int, int, int]:
+    settings.validate_seed()
     floor = (
         session.execute(
             select(Floor).where(func.lower(col(Floor.name)) == FLOOR["name"].lower())
@@ -179,6 +244,7 @@ def seed(session: Session) -> tuple[int, int, int]:
     existing = set(session.execute(select(func.lower(col(Zone.name)))).scalars().all())
     zones_added = 0
     for data in ZONES:
+        validate_polygon(data["shape"])
         if data["name"].lower() in existing:
             continue
         session.add(Zone(floor_id=floor_id, **data))
@@ -189,6 +255,29 @@ def seed(session: Session) -> tuple[int, int, int]:
         name.lower(): zone_id
         for name, zone_id in session.execute(select(col(Zone.name), col(Zone.id))).all()
     }
+    _ensure_user(
+        session,
+        username=settings.ADMIN_USERNAME,
+        password=settings.ADMIN_PASSWORD,
+        role="admin",
+        full_name=ADMIN_FULL_NAME,
+        position=ADMIN_POSITION,
+        shift=ADMIN_SHIFT,
+        last_login_at=ADMIN_LAST_LOGIN,
+    )
+    _ensure_user(
+        session,
+        username=settings.VIEWER_USERNAME,
+        password=settings.VIEWER_PASSWORD,
+        role="viewer",
+        full_name=VIEWER_FULL_NAME,
+        position=VIEWER_POSITION,
+        shift=VIEWER_SHIFT,
+        last_login_at=None,
+    )
+
+    lock_camera_codes(session)
+
     existing_codes = set(
         session.execute(select(func.lower(Camera.code))).scalars().all()
     )
@@ -199,10 +288,17 @@ def seed(session: Session) -> tuple[int, int, int]:
         zone_id = zone_ids.get(data["zone"].lower())
         if zone_id is None:
             raise RuntimeError(f"Zona '{data['zone']}' untuk {data['code']} tidak ada")
+        name = data["name"].strip()
+        existing_name = session.execute(
+            select(col(Camera.id)).where(func.lower(Camera.name) == name.lower())
+        ).first()
+        if existing_name is not None:
+            print(f"Seed: kamera {name!r} sudah ada dengan kode berbeda; dilewati.")
+            continue
         session.add(
             Camera(
                 code=data["code"],
-                name=data["name"],
+                name=name,
                 stream_url=data["stream_url"],
                 zone_id=zone_id,
                 is_active=data["is_active"],
