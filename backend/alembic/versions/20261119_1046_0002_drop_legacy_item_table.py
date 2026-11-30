@@ -11,7 +11,6 @@ Create Date: 2026-11-19 10:46:00
 """
 from alembic import op
 
-
 # revision identifiers, used by Alembic.
 revision = '0002'
 down_revision = '0001'
