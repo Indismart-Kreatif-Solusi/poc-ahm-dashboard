@@ -1,0 +1,382 @@
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from app.config import Settings
+
+BASE = {
+    "POSTGRES_USER": "u",
+    "POSTGRES_PASSWORD": "p",
+    "POSTGRES_DB": "db",
+    "POSTGRES_HOST": "localhost",
+    "POSTGRES_PORT": 5432,
+    "JWT_SECRET": "x" * 32,
+    "JWT_ALGORITHM": "HS256",
+    "ACCESS_TOKEN_EXPIRE_SECONDS": 3600,
+}
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+
+def _settings(**overrides) -> Settings:
+    return Settings(_env_file=None, **{**BASE, **overrides})  # pyright: ignore[reportCallIssue]
+
+
+def test_api_import_does_not_require_bootstrap_credentials(tmp_path):
+    env = {key: str(value) for key, value in BASE.items()}
+    env["PYTHONPATH"] = str(BACKEND_DIR)
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from unittest.mock import patch\n"
+                "with patch('psycopg.connect', side_effect=AssertionError('API import connected to PostgreSQL')):\n"
+                "    from app.main import app"
+            ),
+        ],
+        cwd=tmp_path,
+        env=env,
+        check=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"JWT_SECRET": ""},
+        {"JWT_SECRET": "pendek"},
+        {"JWT_ALGORITHM": "none"},
+        {"ACCESS_TOKEN_EXPIRE_SECONDS": 0},
+    ],
+)
+def test_invalid_auth_settings(override):
+    with pytest.raises(ValueError):
+        _settings(**override).validate_auth()
+
+
+def test_settings_loads_without_auth_secrets():
+    settings = Settings(
+        _env_file=None,  # pyright: ignore[reportCallIssue]
+        POSTGRES_USER="u",
+        POSTGRES_PASSWORD="p",
+        POSTGRES_DB="db",
+        POSTGRES_HOST="localhost",
+        POSTGRES_PORT=5432,
+        JWT_SECRET="",
+        ADMIN_PASSWORD="",
+        VIEWER_USERNAME="",
+        VIEWER_PASSWORD="",
+    )
+    assert settings.database_url.database == "db"
+    with pytest.raises(ValueError):
+        settings.validate_auth()
+
+
+def test_invalid_token_expiry_does_not_block_db_or_seed_settings():
+    settings = _settings(
+        ACCESS_TOKEN_EXPIRE_SECONDS="invalid-api-expiry",
+        ADMIN_USERNAME="admin",
+        ADMIN_PASSWORD="dummy-admin",
+        VIEWER_USERNAME="viewer",
+        VIEWER_PASSWORD="dummy-viewer",
+    )
+    assert settings.database_url.database == "db"
+    settings.validate_seed()
+    with pytest.raises(ValueError, match="ACCESS_TOKEN_EXPIRE_SECONDS") as exc:
+        settings.validate_auth()
+    assert "invalid-api-expiry" not in str(exc.value)
+
+
+def test_database_url_encodes_raw_credentials():
+    from sqlalchemy.engine import make_url
+
+    settings = _settings(POSTGRES_USER="user@site", POSTGRES_PASSWORD="p@ss:%/word")
+    url = make_url(settings.database_url.render_as_string(hide_password=False))
+    assert url.username == "user@site"
+    assert url.password == "p@ss:%/word"
+    assert url.database == "db"
+
+
+def test_database_password_must_not_be_empty():
+    with pytest.raises(ValueError):
+        _settings(POSTGRES_PASSWORD="")
+
+
+def test_settings_errors_do_not_render_input():
+    with pytest.raises(ValueError) as exc:
+        _settings(POSTGRES_PORT="private-invalid-value")
+    assert "POSTGRES_PORT" in str(exc.value)
+    assert "private-invalid-value" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    ("override", "error"),
+    [
+        ({}, "TEST_DATABASE_DISPOSABLE"),
+        (
+            {"TEST_DATABASE_DISPOSABLE": "1", "TEST_POSTGRES_HOST": "192.0.2.1"},
+            "TEST_POSTGRES_HOST must be 127.0.0.1",
+        ),
+        ({"TEST_DATABASE_DISPOSABLE": "1"}, "port does not match the container"),
+    ],
+)
+def test_integration_requires_a_proven_disposable_target(tmp_path, override, error):
+    docker = tmp_path / "docker"
+    docker.write_text("#!/bin/sh\nprintf '%s\\n' \"$TEST_CONTAINER_INSPECT_JSON\"\n")
+    docker.chmod(0o700)
+    wrong_container = {
+        "Id": "1234abcd",
+        "State": {"Running": True},
+        "Config": {
+            "Image": "postgres:16-alpine",
+            "Labels": {"ahm.disposable-test": "dummy-token"},
+            "Env": [
+                "POSTGRES_USER=test-user",
+                "POSTGRES_PASSWORD=dummy",
+                "POSTGRES_DB=isolated_test",
+                "PGDATA=/var/lib/postgresql/data",
+            ],
+        },
+        "HostConfig": {"Tmpfs": {"/var/lib/postgresql/data": ""}},
+        "NetworkSettings": {
+            "Ports": {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": "1"}]}
+        },
+    }
+    env = {
+        "PATH": str(tmp_path),
+        "DOCKER_HOST": "unix:///unused/docker.sock",
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "PYTHONPATH": str(BACKEND_DIR),
+        "TEST_POSTGRES_USER": "test-user",
+        "TEST_POSTGRES_PASSWORD": "dummy",
+        "TEST_POSTGRES_DB": "isolated_test",
+        "TEST_POSTGRES_HOST": "127.0.0.1",
+        "TEST_POSTGRES_PORT": "6543",
+        "TEST_CONTAINER_ID": "1234",
+        "TEST_CONTAINER_TOKEN": "dummy-token",
+        "TEST_CONTAINER_INSPECT_JSON": json.dumps([wrong_container]),
+        **override,
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys\n"
+                "import pytest\n"
+                "from unittest.mock import patch\n"
+                "with patch('psycopg.connect', side_effect=AssertionError('Unverified DB connection')):\n"
+                "    sys.exit(pytest.main(['-q', sys.argv[1]]))"
+            ),
+            f"{BACKEND_DIR / 'tests/test_seed.py'}::test_seed_first_run_creates_floor_zones_cameras",
+        ],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "ERROR at setup" in result.stdout
+    assert error in result.stdout
+    assert "Unverified DB connection" not in result.stdout + result.stderr
+
+
+def test_literal_password_from_environment_overrides_dotenv(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text("POSTGRES_PASSWORD='${EXPANDED}'\n")
+    monkeypatch.setenv("EXPANDED", "wrong")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "${EXPANDED}@literal")
+    values = {key: value for key, value in BASE.items() if key != "POSTGRES_PASSWORD"}
+    settings = Settings(_env_file=env_file, **values)  # pyright: ignore[reportCallIssue]
+    assert settings.database_url.password == "${EXPANDED}@literal"
+
+
+def test_unix_socket_host_is_preserved_for_engine():
+    from sqlalchemy import create_engine
+
+    settings = _settings(POSTGRES_HOST="/var/run/postgresql")
+    engine = create_engine(settings.database_url)
+    assert engine.url.host == "/var/run/postgresql"
+
+
+def test_pure_collection_ignores_dotenv_and_cannot_use_unverified_db(tmp_path):
+    (tmp_path / ".env").write_text("POSTGRES_PORT=not-a-port\nJWT_SECRET=\n")
+    script = """
+import os
+import sys
+
+import psycopg
+import pytest
+
+def unexpected_connection(*args, **kwargs):
+    pytest.fail("An unverified application engine reached psycopg")
+
+psycopg.connect = unexpected_connection
+assert pytest.main(["--collect-only", "-q", sys.argv[1]]) == 0
+
+from app import database
+
+assert os.environ["postgres_db"] == "other"
+assert os.environ["PGHOSTADDR"] == "192.0.2.1"
+assert os.environ["pgservice"] == "other"
+with pytest.raises(RuntimeError, match="disposable"):
+    database.engine.connect()
+"""
+    subprocess.run(
+        [sys.executable, "-c", script, str(BACKEND_DIR / "tests/test_security.py")],
+        cwd=tmp_path,
+        env={
+            "PYTHONPATH": str(BACKEND_DIR),
+            "postgres_db": "other",
+            "PGHOSTADDR": "192.0.2.1",
+            "pgservice": "other",
+        },
+        check=True,
+    )
+
+
+def test_local_docker_socket_accepts_rootless_and_rejects_remote(monkeypatch):
+    from conftest import _local_docker_host
+
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.setenv("DOCKER_HOST", "unix:///run/user/1000/docker.sock")
+    assert _local_docker_host() == "unix:///run/user/1000/docker.sock"
+    monkeypatch.setenv("DOCKER_HOST", "tcp://192.0.2.1:2375")
+    with pytest.raises(RuntimeError, match="local Docker Unix socket"):
+        _local_docker_host()
+
+
+def test_docker_host_takes_precedence_over_context(monkeypatch):
+    from conftest import _local_docker_host
+
+    monkeypatch.setenv("DOCKER_CONTEXT", "different-context")
+    monkeypatch.setenv("DOCKER_HOST", "unix:///run/user/1000/docker.sock")
+    assert _local_docker_host() == "unix:///run/user/1000/docker.sock"
+    monkeypatch.setenv("DOCKER_HOST", "tcp://192.0.2.1:2375")
+    with pytest.raises(RuntimeError, match="local Docker Unix socket"):
+        _local_docker_host()
+
+
+def test_auth_environment_names_remain_case_insensitive(monkeypatch):
+    for key in list(os.environ):
+        if key.upper() == "JWT_SECRET":
+            monkeypatch.delenv(key)
+    monkeypatch.setenv("jwt_secret", "lowercase-secret")
+    values = {key: value for key, value in BASE.items() if key != "JWT_SECRET"}
+    assert Settings(_env_file=None, **values).JWT_SECRET == "lowercase-secret"  # pyright: ignore[reportCallIssue]
+
+
+def test_fresh_test_database_does_not_touch_initial_database(engine):
+    import uuid
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import NullPool
+
+    initial = create_engine(
+        engine.url.set(database=os.environ["TEST_POSTGRES_DB"]), poolclass=NullPool
+    )
+    name = f"marker_{uuid.uuid4().hex}"
+    schema_query = (
+        "SELECT 'relation', n.nspname, c.relname, c.relkind::text "
+        "FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' "
+        "UNION ALL SELECT 'function', n.nspname, p.proname, p.oid::regprocedure::text "
+        "FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
+        "WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' ORDER BY 1, 2, 3, 4"
+    )
+    try:
+        with initial.begin() as connection:
+            connection.exec_driver_sql(f'CREATE TABLE "{name}" (value integer)')
+            connection.exec_driver_sql(f'INSERT INTO "{name}" VALUES (42)')
+        with initial.connect() as connection:
+            before = connection.exec_driver_sql(schema_query).all()
+        env = os.environ.copy()
+        env["TEST_ISOLATION_PROBE"] = name
+        env.update(
+            {
+                "postgres_db": "other",
+                "PGHOSTADDR": "invalid-address",
+                "pgservice": "other",
+            }
+        )
+        env.pop("TEST_ALEMBIC_CHECK", None)
+        script = """
+import sys
+from unittest.mock import patch
+
+import pytest
+
+if exit_code := pytest.main(["-q", sys.argv[1]]):
+    sys.exit(exit_code)
+
+from app import database, main, seed
+
+with patch("psycopg.connect", side_effect=AssertionError("DB connection after fixture teardown")):
+    for engine in (database.engine, main.engine, seed.engine):
+        with pytest.raises(RuntimeError, match="disposable"):
+            engine.connect()
+"""
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                script,
+                f"{BACKEND_DIR / 'tests/test_config.py'}::test_isolation_probe",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        with initial.connect() as connection:
+            assert connection.exec_driver_sql(schema_query).all() == before
+            assert (
+                connection.exec_driver_sql(f'SELECT value FROM "{name}"').scalar_one()
+                == 42
+            )
+    finally:
+        initial.dispose()
+
+
+@pytest.mark.skipif(
+    not os.environ.get("TEST_ISOLATION_PROBE"),
+    reason="run only in the isolated fixture subprocess",
+)
+def test_isolation_probe(engine, session):
+    from fastapi.testclient import TestClient
+    from sqlalchemy import text
+
+    from app import database, main, seed
+
+    marker = os.environ["TEST_ISOLATION_PROBE"]
+    name = engine.url.database
+    assert name != os.environ["TEST_POSTGRES_DB"]
+    assert name.startswith("run_") and name.endswith("_test")
+    assert os.environ["POSTGRES_DB"] == name
+    assert "postgres_db" not in os.environ
+    assert not any(key.upper().startswith("PG") for key in os.environ)
+    assert database.engine is engine
+    assert main.engine is engine
+    assert seed.engine is engine
+    assert session.execute(text("SELECT current_database()")).scalar_one() == name
+    with database.engine.connect() as connection:
+        assert (
+            connection.exec_driver_sql("SELECT current_database()").scalar_one() == name
+        )
+        assert (
+            connection.exec_driver_sql("SELECT to_regclass(%s)", (marker,)).scalar_one()
+            is None
+        )
+    with main.engine.connect() as connection:
+        assert (
+            connection.exec_driver_sql("SELECT current_database()").scalar_one() == name
+        )
+    with TestClient(main.app) as client:
+        assert client.get("/health").status_code == 200
