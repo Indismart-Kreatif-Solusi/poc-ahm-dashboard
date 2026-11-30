@@ -1,0 +1,113 @@
+from datetime import date, datetime, timedelta
+from typing import Literal, assert_never
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+from sqlmodel import col
+
+from app.core.errors import AppError
+from app.core.time import now_utc, wib_day, wib_day_bounds
+from app.models import Camera, Detection, Zone
+from app.services.master import camera_status
+
+PeriodName = Literal[
+    "live",
+    "today",
+    "yesterday",
+    "last_7_days",
+    "last_30_days",
+    "this_month",
+    "last_month",
+    "custom",
+]
+
+
+def _bad_request(message: str, field: str) -> AppError:
+    return AppError(
+        400, "VALIDATION_ERROR", message, [{"field": field, "message": message}]
+    )
+
+
+def _period_bounds(
+    period: PeriodName, start_date: date | None, end_date: date | None
+) -> tuple[datetime, datetime]:
+    if period == "custom":
+        if start_date is None or end_date is None:
+            raise _bad_request(
+                "start_date dan end_date wajib untuk period=custom", "period"
+            )
+        if start_date > end_date:
+            raise _bad_request("start_date tidak boleh setelah end_date", "start_date")
+        if (end_date - start_date).days >= 90:
+            raise _bad_request("Rentang tanggal maksimal 90 hari", "end_date")
+        if end_date == date.max:
+            raise _bad_request("end_date di luar rentang kalender", "end_date")
+        try:
+            start = wib_day_bounds(start_date)[0]
+        except OverflowError:
+            raise _bad_request(
+                "start_date di luar rentang kalender", "start_date"
+            ) from None
+        return start, wib_day_bounds(end_date)[1]
+
+    now = now_utc()
+    today = wib_day(now)
+    if period in ("live", "today"):
+        return wib_day_bounds(today)[0], now
+    if period == "yesterday":
+        return wib_day_bounds(today - timedelta(days=1))
+    if period == "last_7_days":
+        return wib_day_bounds(today - timedelta(days=6))[0], now
+    if period == "last_30_days":
+        return wib_day_bounds(today - timedelta(days=29))[0], now
+    if period == "this_month":
+        return wib_day_bounds(today.replace(day=1))[0], now
+    if period == "last_month":
+        first_this_month = today.replace(day=1)
+        first_last_month = (first_this_month - timedelta(days=1)).replace(day=1)
+        return wib_day_bounds(first_last_month)[0], wib_day_bounds(first_this_month)[0]
+    assert_never(period)
+
+
+def camera_event_counts(
+    session: Session,
+    *,
+    period: PeriodName,
+    start_date: date | None,
+    end_date: date | None,
+    zone_id: int | None,
+) -> list[dict]:
+    start, end = _period_bounds(period, start_date, end_date)
+    count = (
+        select(func.count())
+        .correlate(Camera)
+        .where(
+            col(Detection.camera_id) == col(Camera.id),
+            col(Detection.detected_at) >= start,
+            col(Detection.detected_at) < end,
+        )
+    )
+    # A camera's current zone and the historical detection's zone can differ.
+    if zone_id is not None:
+        count = count.where(col(Detection.zone_id) == zone_id)
+    stmt = select(Camera, col(Zone.name), count.scalar_subquery()).join(Zone)
+    if zone_id is not None:
+        stmt = stmt.where(col(Camera.zone_id) == zone_id)
+    stmt = stmt.order_by(func.length(col(Camera.code)), col(Camera.code))
+
+    result = []
+    for camera, zone_name, event_count in session.execute(stmt):
+        status = camera_status(camera)
+        result.append(
+            {
+                "camera": {
+                    "id": camera.id,
+                    "code": camera.code,
+                    "name": camera.name,
+                    "status": status,
+                },
+                "zone": {"id": camera.zone_id, "name": zone_name},
+                "event_count": event_count if status == "online" else None,
+            }
+        )
+    return result

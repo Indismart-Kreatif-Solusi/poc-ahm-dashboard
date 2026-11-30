@@ -1,0 +1,222 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
+import pytest
+
+from app.core import ratelimit
+from app.core.errors import AppError
+from app.core.security import hash_password
+from app.services import auth as auth_service
+
+
+def _login(client, password: str = "secret", username: str = "admin"):
+    return client.post(
+        "/api/v1/auth/login",
+        json={"username": username, "password": password},
+    )
+
+
+def test_login_lockout_after_repeated_failures(client, user_factory, monkeypatch):
+    monkeypatch.setattr(ratelimit, "MAX_ATTEMPTS", 2)
+    user_factory(username="admin")
+
+    assert _login(client, "salah").status_code == 401
+    assert _login(client, "salah").status_code == 401
+
+    response = _login(client)
+    assert response.status_code == 423
+    assert response.json()["error"]["code"] == "ACCOUNT_LOCKED"
+
+
+def test_successful_login_clears_failures(client, user_factory, monkeypatch):
+    monkeypatch.setattr(ratelimit, "MAX_ATTEMPTS", 2)
+    user_factory(username="admin")
+
+    assert _login(client, "salah").status_code == 401
+    assert _login(client).status_code == 200
+    assert _login(client, "salah").status_code == 401
+    assert _login(client).status_code == 200
+
+
+def test_star_username_success_does_not_leave_a_pending_attempt(
+    client, user_factory, monkeypatch
+):
+    monkeypatch.setattr(ratelimit, "MAX_ATTEMPTS", 1)
+    user_factory(username="*")
+    assert _login(client, username="*").status_code == 200
+    assert _login(client, username="*").status_code == 200
+
+
+def test_star_username_failures_reset_without_clearing_ip_policy(
+    client, user_factory, monkeypatch
+):
+    monkeypatch.setattr(ratelimit, "MAX_ATTEMPTS", 4)
+    user_factory(username="*")
+    for _ in range(3):
+        assert _login(client, "wrong", username="*").status_code == 401
+        assert _login(client, username="*").status_code == 200
+
+
+def test_login_lockout_is_shared_across_usernames_per_ip(
+    client, user_factory, monkeypatch
+):
+    monkeypatch.setattr(ratelimit, "MAX_ATTEMPTS", 10)
+    monkeypatch.setattr(ratelimit, "IP_MAX_ATTEMPTS", 2)
+    for name in ("satu", "dua", "tiga"):
+        user_factory(username=name)
+
+    assert _login(client, "salah", username="satu").status_code == 401
+    assert _login(client, "salah", username="dua").status_code == 401
+    assert _login(client, "secret", username="tiga").status_code == 423
+
+
+@pytest.mark.parametrize(
+    "error", [AppError(503, "UNAVAILABLE", "unavailable"), RuntimeError("db unavailable")]
+)
+def test_infrastructure_errors_do_not_erase_or_consume_account_failures(
+    client_factory, user_factory, monkeypatch, error
+):
+    client = client_factory(raise_server_exceptions=False)
+    monkeypatch.setattr(ratelimit, "MAX_ATTEMPTS", 2)
+    user_factory(username="admin")
+    assert _login(client, "wrong").status_code == 401
+
+    original_login = auth_service.login
+
+    def unavailable(*args):
+        raise error
+
+    monkeypatch.setattr(auth_service, "login", unavailable)
+    assert _login(client).status_code in (500, 503)
+    monkeypatch.setattr(auth_service, "login", original_login)
+
+    assert _login(client, "wrong").status_code == 401
+    assert _login(client).status_code == 423
+
+
+def test_success_preserves_later_concurrent_failures(client, monkeypatch):
+    monkeypatch.setattr(ratelimit, "MAX_ATTEMPTS", 4)
+    started, finish = Event(), Event()
+
+    def login(_session, _username, password):
+        if password == "slow-success":
+            started.set()
+            assert finish.wait(5)
+            return {}
+        raise AppError(401, "INVALID_CREDENTIALS", "invalid")
+
+    monkeypatch.setattr(auth_service, "login", login)
+    assert _login(client, "wrong").status_code == 401
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(_login, client, "slow-success")
+        try:
+            assert started.wait(5)
+            assert _login(client, "wrong").status_code == 401
+            assert _login(client, "wrong").status_code == 401
+        finally:
+            finish.set()
+        assert pending.result(timeout=5).status_code == 200
+
+    assert _login(client, "wrong").status_code == 401
+    assert _login(client, "wrong").status_code == 401
+    assert _login(client, "wrong").status_code == 423
+
+
+def test_login_rejects_nul_in_username_and_trailing_nul_in_password(client, user_factory):
+    user_factory(username="admin")
+    response = _login(client, username="ad\x00min")
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    response = _login(client, password="secret\x00")
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_login_accepts_valid_password_with_internal_nul(client, user_factory):
+    password = "sec\x00ret"
+    user_factory(username="admin", password_hash=hash_password(password))
+    assert _login(client, password=password).status_code == 200
+
+
+def test_later_infrastructure_failure_preserves_concurrent_credential_failure(
+    client_factory, monkeypatch
+):
+    client = client_factory(raise_server_exceptions=False)
+    monkeypatch.setattr(ratelimit, "MAX_ATTEMPTS", 2)
+    started, finish = Event(), Event()
+
+    def login(_session, _username, password):
+        if password == "unavailable":
+            started.set()
+            assert finish.wait(5)
+            raise RuntimeError("db unavailable")
+        raise AppError(401, "INVALID_CREDENTIALS", "invalid")
+
+    monkeypatch.setattr(auth_service, "login", login)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(_login, client, "unavailable")
+        try:
+            assert started.wait(5)
+            assert _login(client, "wrong").status_code == 401
+        finally:
+            finish.set()
+        assert pending.result(timeout=5).status_code == 500
+
+    assert _login(client, "wrong").status_code == 401
+    assert _login(client, "wrong").status_code == 423
+
+
+def test_failure_completed_after_success_started_is_not_cleared(client, monkeypatch):
+    monkeypatch.setattr(ratelimit, "MAX_ATTEMPTS", 2)
+    failure_started, finish_failure = Event(), Event()
+    success_started, finish_success = Event(), Event()
+
+    def login(_session, _username, password):
+        if password == "slow-failure":
+            failure_started.set()
+            assert finish_failure.wait(5)
+            raise AppError(401, "INVALID_CREDENTIALS", "invalid")
+        if password == "slow-success":
+            success_started.set()
+            assert finish_success.wait(5)
+            return {}
+        raise AppError(401, "INVALID_CREDENTIALS", "invalid")
+
+    monkeypatch.setattr(auth_service, "login", login)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        failure = pool.submit(_login, client, "slow-failure")
+        try:
+            assert failure_started.wait(5)
+            success = pool.submit(_login, client, "slow-success")
+            assert success_started.wait(5)
+            finish_failure.set()
+            assert failure.result(timeout=5).status_code == 401
+        finally:
+            finish_failure.set()
+            finish_success.set()
+        assert success.result(timeout=5).status_code == 200
+
+    assert _login(client, "wrong").status_code == 401
+    assert _login(client, "wrong").status_code == 423
+
+
+def test_unexpected_error_still_consumes_ip_quota(client_factory, monkeypatch):
+    client = client_factory(raise_server_exceptions=False)
+    monkeypatch.setattr(ratelimit, "IP_MAX_ATTEMPTS", 1)
+
+    def unavailable(*args):
+        raise RuntimeError("db unavailable")
+
+    monkeypatch.setattr(auth_service, "login", unavailable)
+    assert _login(client, username="*").status_code == 500
+    assert _login(client, username="another").status_code == 423
+
+
+def test_limiter_state_is_bounded(monkeypatch):
+    monkeypatch.setattr(ratelimit, "MAX_KEYS", 5)
+    ratelimit.reset()
+
+    for index in range(30):
+        ratelimit.check_and_record(f"ip{index}:*", f"ip{index}:user")
+
+    assert len(ratelimit._failures) <= 5

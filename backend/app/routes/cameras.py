@@ -1,25 +1,25 @@
-from typing import Literal
+from datetime import date
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Response
 
 from app.core.envelope import ok
-from app.core.errors import AppError
-from app.deps import DbSession, ensure_zone
-from app.models import Camera
-from app.schemas import CameraWrite
-from app.services import master
+from app.deps import AdminUser, CurrentUser, DbSession
+from app.schemas.cameras import CameraWrite
+from app.services import camera_events, master
 
 router = APIRouter(prefix="/cameras", tags=["cameras"])
 
 
 @router.get("")
 def list_cameras(
+    _: CurrentUser,
     session: DbSession,
-    status: Literal["online", "offline"] | None = Query(None),
-    zone_id: int | None = Query(None),
+    status: Annotated[Literal["online", "offline"] | None, Query()] = None,
+    zone_id: Annotated[int | None, Query()] = None,
 ) -> dict:
     if zone_id is not None:
-        ensure_zone(session, zone_id)
+        master.ensure_zone(session, zone_id)
     rows = master.list_cameras(session, status=status, zone_id=zone_id)
     data = [master.camera_detail(camera, zone) for camera, zone in rows]
     return ok(data, master.camera_counts(session))
@@ -29,16 +29,36 @@ def list_cameras(
 def create_camera(
     body: CameraWrite,
     session: DbSession,
+    _: AdminUser,
 ) -> dict:
-    camera = master.create_camera(
+    data = master.create_camera(
         session,
         name=body.name,
         stream_url=body.stream_url,
         zone_id=body.zone_id,
         is_active=body.is_active,
     )
-    zone = ensure_zone(session, camera.zone_id)
-    return ok(master.camera_detail(camera, zone))
+    return ok(data)
+
+
+@router.get("/event-counts")
+def camera_event_counts(
+    _: CurrentUser,
+    session: DbSession,
+    period: Annotated[camera_events.PeriodName, Query()] = "today",
+    start_date: Annotated[date | None, Query()] = None,
+    end_date: Annotated[date | None, Query()] = None,
+    zone_id: Annotated[int | None, Query(ge=1)] = None,
+) -> dict:
+    return ok(
+        camera_events.camera_event_counts(
+            session,
+            period=period,
+            start_date=start_date,
+            end_date=end_date,
+            zone_id=zone_id,
+        )
+    )
 
 
 @router.put("/{camera_id}")
@@ -46,26 +66,20 @@ def update_camera(
     camera_id: int,
     body: CameraWrite,
     session: DbSession,
+    _: AdminUser,
 ) -> dict:
-    camera = session.get(Camera, camera_id)
-    if camera is None:
-        raise AppError(404, "NOT_FOUND", "Kamera tidak ditemukan")
-    camera = master.update_camera(
+    data = master.update_camera(
         session,
-        camera,
+        camera_id,
         name=body.name,
         stream_url=body.stream_url,
         zone_id=body.zone_id,
         is_active=body.is_active,
     )
-    zone = ensure_zone(session, camera.zone_id)
-    return ok(master.camera_detail(camera, zone))
+    return ok(data)
 
 
 @router.delete("/{camera_id}", status_code=204)
-def delete_camera(camera_id: int, session: DbSession) -> Response:
-    camera = session.get(Camera, camera_id)
-    if camera is None:
-        raise AppError(404, "NOT_FOUND", "Kamera tidak ditemukan")
-    master.delete_camera(session, camera)
+def delete_camera(camera_id: int, session: DbSession, _: AdminUser) -> Response:
+    master.delete_camera(session, camera_id)
     return Response(status_code=204)

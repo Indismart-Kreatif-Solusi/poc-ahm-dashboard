@@ -1,0 +1,61 @@
+import ipaddress
+import re
+from urllib.parse import urlsplit
+
+from pydantic import Field, field_validator
+
+from app.schemas.common import JsonInteger, StrictModel
+
+
+class CameraWrite(StrictModel):
+    name: str = Field(min_length=1, max_length=100)
+    stream_url: str = Field(min_length=1, max_length=500)
+    zone_id: JsonInteger = Field(ge=1, le=2_147_483_647)
+    is_active: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("nama tidak boleh mengandung NUL")
+        return value
+
+    @field_validator("stream_url", mode="before")
+    @classmethod
+    def reject_url_controls(cls, value):
+        if isinstance(value, str) and any(ord(char) <= 32 or ord(char) == 127 for char in value):
+            raise ValueError("format stream_url tidak valid")
+        return value
+
+    @field_validator("stream_url")
+    @classmethod
+    def validate_stream_url(cls, value: str) -> str:
+        try:
+            if any(ord(char) <= 32 or ord(char) == 127 for char in value):
+                raise ValueError
+            if re.search(r"%(?![0-9a-fA-F]{2})", value):
+                raise ValueError
+            url = urlsplit(value)
+            if not value.startswith(("rtsp://", "http://", "https://")) or not url.hostname:
+                raise ValueError
+            authority = url.netloc.rsplit("@", 1)[-1]
+            if authority.startswith("["):
+                if not re.fullmatch(r"\[[^\]]+\](?::[0-9]+)?", authority):
+                    raise ValueError
+            elif not re.fullmatch(r"[^:]+(?::[0-9]+)?", authority):
+                raise ValueError
+            if url.port is not None and url.port == 0:
+                raise ValueError
+            host = url.hostname
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                ascii_host = host.removesuffix(".").encode("idna").decode("ascii")
+                if len(ascii_host) > 253 or not all(
+                    re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+                    for label in ascii_host.split(".")
+                ):
+                    raise ValueError
+        except (ValueError, UnicodeError):
+            raise ValueError("format stream_url tidak valid") from None
+        return value
