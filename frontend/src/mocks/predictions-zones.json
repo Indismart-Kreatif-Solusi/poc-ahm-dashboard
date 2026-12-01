@@ -1,0 +1,55 @@
+{
+  "success": true,
+  "data": [
+    {
+      "zone": { "id": 1, "name": "Area Tengah", "type": "parking", "type_label": "Parkir" },
+      "capacity": 500,
+      "current_count": 460,
+      "predicted_peak": 488,
+      "peak_at": "2026-11-16T17:00:00+07:00",
+      "predicted_utilization_pct": 98,
+      "status": "critical",
+      "status_label": "Kritis"
+    },
+    {
+      "zone": { "id": 2, "name": "Ramp Masuk", "type": "entry_access", "type_label": "Akses masuk" },
+      "capacity": 150,
+      "current_count": 131,
+      "predicted_peak": 141,
+      "peak_at": "2026-11-16T16:30:00+07:00",
+      "predicted_utilization_pct": 94,
+      "status": "critical",
+      "status_label": "Kritis"
+    },
+    {
+      "zone": { "id": 3, "name": "Blok Utara", "type": "parking", "type_label": "Parkir" },
+      "capacity": 450,
+      "current_count": 302,
+      "predicted_peak": 402,
+      "peak_at": "2026-11-16T17:15:00+07:00",
+      "predicted_utilization_pct": 89,
+      "status": "warning",
+      "status_label": "Waspada"
+    },
+    {
+      "zone": { "id": 5, "name": "Blok Selatan", "type": "parking", "type_label": "Parkir" },
+      "capacity": 550,
+      "current_count": 307,
+      "predicted_peak": 452,
+      "peak_at": "2026-11-16T17:30:00+07:00",
+      "predicted_utilization_pct": 82,
+      "status": "safe",
+      "status_label": "Aman"
+    },
+    {
+      "zone": { "id": 4, "name": "Gerbang Keluar", "type": "exit_access", "type_label": "Akses keluar" },
+      "capacity": 150,
+      "current_count": 48,
+      "predicted_peak": 129,
+      "peak_at": "2026-11-16T18:00:00+07:00",
+      "predicted_utilization_pct": 86,
+      "status": "warning",
+      "status_label": "Waspada"
+    }
+  ]
+}

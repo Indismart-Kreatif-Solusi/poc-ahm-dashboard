@@ -7,7 +7,14 @@ type PlaceholderPageProps = {
 };
 
 // Rute yang sudah punya halaman sendiri (folder di app/(app)), jadi tidak dilayani placeholder.
-const IMPLEMENTED_ROUTES = ["/dashboard", "/live-view", "/area-map", "/violations", "/settings"];
+const IMPLEMENTED_ROUTES = [
+  "/dashboard",
+  "/live-view",
+  "/area-map",
+  "/violations",
+  "/prediction",
+  "/settings",
+];
 
 // Hanya slug yang dikenal yang valid, selain itu 404
 export const dynamicParams = false;
