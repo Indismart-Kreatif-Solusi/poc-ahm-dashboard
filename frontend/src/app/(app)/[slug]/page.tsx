@@ -7,10 +7,13 @@ type PlaceholderPageProps = {
 };
 
 // Rute yang sudah punya halaman sendiri (folder di app/(app)), jadi tidak dilayani placeholder.
+// Urutan mengikuti menu sidebar. Setiap halaman baru WAJIB ditambahkan di sini,
+// kalau tidak, rute yang sama juga akan dibuatkan halaman placeholder.
 const IMPLEMENTED_ROUTES = [
   "/dashboard",
   "/live-view",
   "/area-map",
+  "/occupancy",
   "/violations",
   "/prediction",
   "/settings",
