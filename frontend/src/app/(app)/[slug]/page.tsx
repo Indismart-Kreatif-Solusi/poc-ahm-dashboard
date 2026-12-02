@@ -12,7 +12,7 @@ const IMPLEMENTED_ROUTES = [
   "/live-view",
   "/area-map",
   "/violations",
-  "/occupancy",
+  "/prediction",
   "/settings",
 ];
 
