@@ -75,3 +75,19 @@ export type OccupancyTimeseries = {
   now: string;
   series: OccupancyTimeseriesPoint[];
 };
+
+/* ------------------------------------------------------------------ */
+/* C6 — GET /cameras/event-counts                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Satu baris kartu "Log Deteksi" halaman Okupansi.
+ *
+ * `event_count` null untuk kamera offline: tidak ada event yang bisa dihitung,
+ * dan di Figma ditampilkan sebagai "–".
+ */
+export type CameraEventCount = {
+  camera: { id: number; code: string; name: string; status: CameraStatus };
+  zone: { id: number; name: string };
+  event_count: number | null;
+};
