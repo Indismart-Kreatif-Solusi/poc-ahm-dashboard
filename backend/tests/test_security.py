@@ -7,6 +7,7 @@ from pathlib import Path
 import jwt
 import pytest
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import inspect
 
 from alembic import command
@@ -163,10 +164,13 @@ def test_auth_session_migration_refuses_unsafe_downgrade(engine):
     config.set_main_option("script_location", str(root / "alembic"))
 
     with pytest.raises(RuntimeError):
-        command.downgrade(config, "-1")
+        # C6 is the current head; the 0007 guard must still fire when asked to
+        # downgrade past it.
+        command.downgrade(config, "0006")
 
+    expected_head = ScriptDirectory.from_config(config).get_current_head()
     with engine.connect() as connection:
         assert connection.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
-        ).scalar_one() == "0007"
+        ).scalar_one() == expected_head
         assert inspect(connection).has_table("auth_sessions")
