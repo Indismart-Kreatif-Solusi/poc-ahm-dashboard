@@ -29,7 +29,10 @@ def _bad_request(message: str, field: str) -> AppError:
 
 
 def _period_bounds(
-    period: PeriodName, start_date: date | None, end_date: date | None
+    period: PeriodName,
+    start_date: date | None,
+    end_date: date | None,
+    as_of: datetime,
 ) -> tuple[datetime, datetime]:
     if period == "custom":
         if start_date is None or end_date is None:
@@ -50,18 +53,20 @@ def _period_bounds(
             ) from None
         return start, wib_day_bounds(end_date)[1]
 
-    now = now_utc()
-    today = wib_day(now)
+    # Open-ended periods cover the full current WIB day: rows stamped ahead
+    # of the wall clock still count, so counts depend only on the day and data.
+    today = wib_day(as_of)
+    end_of_today = wib_day_bounds(today)[1]
     if period in ("live", "today"):
-        return wib_day_bounds(today)[0], now
+        return wib_day_bounds(today)
     if period == "yesterday":
         return wib_day_bounds(today - timedelta(days=1))
     if period == "last_7_days":
-        return wib_day_bounds(today - timedelta(days=6))[0], now
+        return wib_day_bounds(today - timedelta(days=6))[0], end_of_today
     if period == "last_30_days":
-        return wib_day_bounds(today - timedelta(days=29))[0], now
+        return wib_day_bounds(today - timedelta(days=29))[0], end_of_today
     if period == "this_month":
-        return wib_day_bounds(today.replace(day=1))[0], now
+        return wib_day_bounds(today.replace(day=1))[0], end_of_today
     if period == "last_month":
         first_this_month = today.replace(day=1)
         first_last_month = (first_this_month - timedelta(days=1)).replace(day=1)
@@ -76,8 +81,11 @@ def camera_event_counts(
     start_date: date | None,
     end_date: date | None,
     zone_id: int | None,
+    as_of: datetime | None = None,
 ) -> list[dict]:
-    start, end = _period_bounds(period, start_date, end_date)
+    if as_of is None:
+        as_of = now_utc()
+    start, end = _period_bounds(period, start_date, end_date, as_of)
     count = (
         select(func.count())
         .correlate(Camera)

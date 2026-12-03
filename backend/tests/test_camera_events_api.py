@@ -83,13 +83,13 @@ def test_event_counts_preserve_named_periods_and_default(
         detection_factory(zone, camera, detected_at=datetime.fromisoformat(timestamp))
 
     for params, expected in (
-        ({}, 1),
-        ({"period": "live"}, 1),
-        ({"period": "today"}, 1),
+        ({}, 2),
+        ({"period": "live"}, 2),
+        ({"period": "today"}, 2),
         ({"period": "yesterday"}, 2),
-        ({"period": "last_7_days"}, 4),
-        ({"period": "last_30_days"}, 8),
-        ({"period": "this_month"}, 6),
+        ({"period": "last_7_days"}, 5),
+        ({"period": "last_30_days"}, 9),
+        ({"period": "this_month"}, 7),
         ({"period": "last_month"}, 4),
     ):
         response = viewer_client.get(PATH, params=params)
