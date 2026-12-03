@@ -690,15 +690,15 @@ async def test_notification_payload_parsing_and_broadcast_coalesce():
 
 
 async def test_release_resets_stale_failure_counters(engine, master):
-    stream = CameraEventStream(
-        engine, now=Clock(BASE), coalesce_ms=0, query_timeout_s=0.01
-    )
+    stream = CameraEventStream(engine, now=Clock(BASE), coalesce_ms=0)
     try:
         context = stream.subscribe(zone_id=master.zone_id, user_id=1)
         subscription = await context.__aenter__()
+        original_read = stream._read_rows
+        original_timeout = stream._query_timeout_s
         try:
             await _next(subscription)
-            original_read = stream._read_rows
+            stream._query_timeout_s = 0.01
 
             def failing_read(zone_id, as_of):
                 raise RuntimeError("injected snapshot query failure")
@@ -709,9 +709,10 @@ async def test_release_resets_stale_failure_counters(engine, master):
             )
             await asyncio.wait_for(subscription.closed.wait(), 5)
         finally:
+            stream._query_timeout_s = original_timeout
+            stream._read_rows = original_read
             await context.__aexit__(None, None, None)
 
-        stream._read_rows = original_read
         async with stream.subscribe(zone_id=master.zone_id, user_id=2) as fresh:
             snapshot = await _next(fresh)
             assert _count(snapshot.frame) == 1
