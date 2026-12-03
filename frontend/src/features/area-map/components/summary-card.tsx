@@ -1,6 +1,6 @@
 "use client";
 
-import { SlidersHorizontal } from "lucide-react";
+import { Settings2 } from "lucide-react";
 import Link from "next/link";
 
 import { DashboardCard } from "@/components/shared/dashboard-card";
@@ -30,7 +30,7 @@ export function SummaryCard({ summary }: { summary: OccupancySummary }) {
 
       <Button asChild variant="outline" className="w-full gap-2">
         <Link href="/live-view">
-          <SlidersHorizontal className="size-4" aria-hidden />
+          <Settings2 className="size-4" aria-hidden />
           Kelola zona &amp; kamera
         </Link>
       </Button>
