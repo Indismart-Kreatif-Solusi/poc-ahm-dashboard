@@ -6,22 +6,23 @@ FastAPI + SQLModel + PostgreSQL + Alembic.
 
 [OpenAPI](http://localhost:8000/openapi.json) sebagai rujukan kontrak.
 
-| Kode | Metode   | Path                           | Akses                                        |
-| ---- | -------- | ------------------------------ | -------------------------------------------- |
-| A1   | `POST`   | `/api/v1/auth/login`           | Publik                                       |
-| A2   | `POST`   | `/api/v1/auth/refresh`         | Refresh token, tanpa bearer                  |
-| A3   | `POST`   | `/api/v1/auth/logout`          | Bearer dan refresh token dari sesi yang sama |
-| A4   | `GET`    | `/api/v1/auth/me`              | `admin`, `viewer`                            |
-| Z1   | `GET`    | `/api/v1/zones`                | `admin`, `viewer`                            |
-| Z2   | `POST`   | `/api/v1/zones`                | `admin`                                      |
-| Z3   | `PUT`    | `/api/v1/zones/{zone_id}`      | `admin`                                      |
-| Z4   | `DELETE` | `/api/v1/zones/{zone_id}`      | `admin`                                      |
-| C1   | `GET`    | `/api/v1/cameras`              | `admin`, `viewer`                            |
-| C2   | `POST`   | `/api/v1/cameras`              | `admin`                                      |
-| C3   | `PUT`    | `/api/v1/cameras/{camera_id}`  | `admin`                                      |
-| C4   | `DELETE` | `/api/v1/cameras/{camera_id}`  | `admin`                                      |
-| C6   | `GET`    | `/api/v1/cameras/event-counts` | `admin`, `viewer`                            |
-| —    | `GET`    | `/health`                      | Publik                                       |
+| Kode | Metode   | Path                                  | Akses                                        |
+| ---- | -------- | ------------------------------------- | -------------------------------------------- |
+| A1   | `POST`   | `/api/v1/auth/login`                  | Publik                                       |
+| A2   | `POST`   | `/api/v1/auth/refresh`                | Refresh token, tanpa bearer                  |
+| A3   | `POST`   | `/api/v1/auth/logout`                 | Bearer dan refresh token dari sesi yang sama |
+| A4   | `GET`    | `/api/v1/auth/me`                     | `admin`, `viewer`                            |
+| Z1   | `GET`    | `/api/v1/zones`                       | `admin`, `viewer`                            |
+| Z2   | `POST`   | `/api/v1/zones`                       | `admin`                                      |
+| Z3   | `PUT`    | `/api/v1/zones/{zone_id}`             | `admin`                                      |
+| Z4   | `DELETE` | `/api/v1/zones/{zone_id}`             | `admin`                                      |
+| C1   | `GET`    | `/api/v1/cameras`                     | `admin`, `viewer`                            |
+| C2   | `POST`   | `/api/v1/cameras`                     | `admin`                                      |
+| C3   | `PUT`    | `/api/v1/cameras/{camera_id}`         | `admin`                                      |
+| C4   | `DELETE` | `/api/v1/cameras/{camera_id}`         | `admin`                                      |
+| C6   | `GET`    | `/api/v1/cameras/event-counts`        | `admin`, `viewer`                            |
+| C6b  | `GET`    | `/api/v1/cameras/event-counts/stream` | `admin`, `viewer`                            |
+| —    | `GET`    | `/health`                             | Publik                                       |
 
 ## Menjalankan backend secara lokal
 
@@ -107,6 +108,42 @@ uv run --locked --no-sync python scripts/test_integration.py -q tests/test_auth_
   reset saat restart. Image backend memakai satu worker; gunakan limiter
   bersama sebelum menambah proses atau replika. Body dibatasi 64 KiB.
 - Kata sandi login yang berakhir dengan NUL ditolak (`400 VALIDATION_ERROR`).
+
+### Stream C6 (`GET /api/v1/cameras/event-counts/stream`)
+
+Endpoint ini mengirim snapshot hitungan `today` yang sama dengan
+`GET /api/v1/cameras/event-counts` sebagai SSE (`text/event-stream`).
+
+- Frame memakai `event: camera.event_counts.snapshot`; baris `data:` berisi
+  envelope `ok(data)` yang identik dengan GET, tanpa `meta`. Setelah header
+  200, stream hanya ditutup lewat EOF tanpa frame penutup khusus.
+- Hitungan `today`/`live`/`last_7_days`/`last_30_days`/`this_month` mencakup
+  seluruh hari kalender WIB berjalan: baris deteksi yang stempelnya lebih maju
+  dari jam dinding tetap dihitung, dan frame dihitung ulang tepat pada
+  pergantian hari WIB tanpa menunggu tulisan baru. Ini adalah kontrak _event time_, bukan clock
+  insert: timestamp kamera yang skew, timezone ganda, NTP jump, atau backfill
+  dapat menghasilkan `detected_at` di masa depan. Backend tidak menolak baris
+  tersebut karena itu akan memblokir replay/backfill; worker bertanggung jawab
+  mengirim event time yang benar.
+- Keepalive dikirim sebagai komentar SSE setiap 15 detik saat idle. Recheck
+  sesi Bearer berjalan di sesi DB pendek setiap 15 detik; kegagalan atau
+  kedaluwarsa `exp` menutup stream. Respons menyetel
+  `Cache-Control: no-store, no-transform` dan `X-Accel-Buffering: no`.
+- `zone_id` menerima `1..2_147_483_647` dan harus menunjuk zona aktif; zona
+  yang tidak ada menghasilkan `404 NOT_FOUND` pada GET maupun stream.
+  Parameter periode/tanggal ditolak pada stream (`400 VALIDATION_ERROR`).
+- **Browser `EventSource` tidak dapat mengirim `Authorization`.** Gunakan
+  `fetch` dengan `ReadableStream`/reader dan header Bearer. Jangan pernah
+  menaruh access token di URL atau query string: token di URL tercatat di log
+  proxy, riwayat, dan `Referer`.
+- Klien harus menyambung ulang dengan backoff eksponensial saat EOF. Server
+  mengirim EOF pada shutdown, kehilangan listener, recheck gagal, expiry, dan
+  klien disconnect. Tidak ada resumption/`Last-Event-ID`.
+- `cameras.is_online` dan `last_seen_at` adalah kontrak writer/status
+  eksternal. API create/update kamera tidak menebak status dan selalu membuat
+  kamera baru `is_online=false`; tanpa writer status, kartu C6 menampilkan
+  `null` untuk kamera tersebut. Backend tidak menyimpulkan status dari laju
+  deteksi.
 
 ### Menambah fitur
 

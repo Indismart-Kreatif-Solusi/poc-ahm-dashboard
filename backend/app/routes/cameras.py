@@ -1,12 +1,20 @@
 from datetime import date
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
+from starlette.responses import StreamingResponse
 
+from app.adapters.sse import CameraEventStreamResponse, c6_stream
 from app.core.envelope import ok
 from app.deps import AdminUser, CurrentUser, DbSession
-from app.schemas.cameras import CameraWrite
+from app.schemas.cameras import (
+    ZONE_ID_MAX,
+    ZONE_ID_MIN,
+    CameraEventStreamQuery,
+    CameraWrite,
+)
 from app.services import camera_events, master
+from app.services.camera_event_stream import CameraEventStream
 
 router = APIRouter(prefix="/cameras", tags=["cameras"])
 
@@ -48,8 +56,10 @@ def camera_event_counts(
     period: Annotated[camera_events.PeriodName, Query()] = "today",
     start_date: Annotated[date | None, Query()] = None,
     end_date: Annotated[date | None, Query()] = None,
-    zone_id: Annotated[int | None, Query(ge=1)] = None,
+    zone_id: Annotated[int | None, Query(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)] = None,
 ) -> dict:
+    if zone_id is not None:
+        master.ensure_zone(session, zone_id)
     return ok(
         camera_events.camera_event_counts(
             session,
@@ -58,6 +68,29 @@ def camera_event_counts(
             end_date=end_date,
             zone_id=zone_id,
         )
+    )
+
+
+@router.get("/event-counts/stream")
+def camera_event_counts_stream(
+    request: Request,
+    user: CurrentUser,
+    session: DbSession,
+    stream: Annotated[CameraEventStream, Depends(c6_stream)],
+    query: Annotated[CameraEventStreamQuery, Query()],
+) -> StreamingResponse:
+    # Only IDs, claims, and the stream leave this route: the request session is
+    # closed before the adapter starts waiting for its first snapshot.
+    user_id = cast(int, user.id)
+    access_payload = request.state.access_payload
+    if query.zone_id is not None:
+        master.ensure_zone(session, query.zone_id)
+    session.close()
+    return CameraEventStreamResponse(
+        stream,
+        zone_id=query.zone_id,
+        user_id=user_id,
+        access_payload=access_payload,
     )
 
 
