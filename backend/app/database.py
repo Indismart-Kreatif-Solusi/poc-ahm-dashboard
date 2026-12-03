@@ -9,6 +9,7 @@ engine = create_engine(
     settings.database_url,
     hide_parameters=True,
     pool_pre_ping=True,
+    pool_timeout=3,
     future=True,
 )
 
