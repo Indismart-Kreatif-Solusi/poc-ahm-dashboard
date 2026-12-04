@@ -195,36 +195,48 @@ def test_create_camera_inactive(admin_client, zone_factory):
     assert data["code"].startswith("CAM-")
 
 
-def test_create_camera_uses_code_from_name(admin_client, zone_factory):
+def test_create_camera_allocates_codes_independently_of_name_prefix(
+    admin_client, zone_factory, camera_factory
+):
     zone = zone_factory()
+    original = camera_factory(zone, code="CAM-07", name="Kamera Lama")
+    original_id = original.id
 
-    first = admin_client.post(
+    created = []
+    for name, code in [("CAM-07 Pintu", "CAM-08"), ("CAM-07 Pintu Cadangan", "CAM-09")]:
+        response = admin_client.post(
+            "/api/v1/cameras",
+            json={"name": name, "stream_url": "rtsp://cam/1", "zone_id": zone.id},
+        )
+        assert response.status_code == 201
+        data = response.json()["data"]
+        assert data["code"] == code
+        assert data["name"] == name
+        created.append(data)
+
+    response = admin_client.get("/api/v1/cameras")
+    assert response.status_code == 200
+    existing, *new_cameras = response.json()["data"]
+    assert (existing["id"], existing["code"], existing["name"]) == (
+        original_id,
+        "CAM-07",
+        "Kamera Lama",
+    )
+    assert new_cameras == created
+
+
+def test_create_camera_accepts_name_prefix_longer_than_code(admin_client, zone_factory):
+    zone = zone_factory()
+    name = "CAM-12345678901234567 Pintu"
+    response = admin_client.post(
         "/api/v1/cameras",
-        json={"name": "CAM-07 Pintu", "stream_url": "rtsp://cam/1", "zone_id": zone.id},
-    ).json()["data"]
-    second = admin_client.post(
-        "/api/v1/cameras",
-        json={
-            "name": "CAM-07 Pintu Cadangan",
-            "stream_url": "rtsp://cam/2",
-            "zone_id": zone.id,
-        },
+        json={"name": name, "stream_url": "rtsp://cam/1", "zone_id": zone.id},
     )
 
-    assert first["code"] == "CAM-07"
-    assert second.status_code == 409
-
-
-def test_deleted_camera_code_can_be_reused(admin_client, zone_factory):
-    zone = zone_factory()
-    payload = {"name": "CAM-07 first", "stream_url": "rtsp://cam", "zone_id": zone.id}
-    first = admin_client.post("/api/v1/cameras", json=payload)
-    assert first.status_code == 201
-    assert admin_client.delete(f"/api/v1/cameras/{first.json()['data']['id']}").status_code == 204
-    payload["name"] = "CAM-07 second"
-    second = admin_client.post("/api/v1/cameras", json=payload)
-    assert second.status_code == 201
-    assert second.json()["data"]["code"] == "CAM-07"
+    assert response.status_code == 201
+    data = response.json()["data"]
+    assert data["code"] == "CAM-01"
+    assert data["name"] == name
 
 
 def test_create_camera_rejects_duplicate_name(admin_client, zone_factory, camera_factory):
@@ -233,7 +245,7 @@ def test_create_camera_rejects_duplicate_name(admin_client, zone_factory, camera
 
     response = admin_client.post(
         "/api/v1/cameras",
-        json={"name": "kamera utama", "stream_url": "rtsp://cam/2", "zone_id": zone.id},
+        json={"name": "  kamera utama  ", "stream_url": "rtsp://cam/2", "zone_id": zone.id},
     )
 
     assert response.status_code == 409

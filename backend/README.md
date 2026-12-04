@@ -112,6 +112,11 @@ uv run --locked --no-sync python scripts/test_integration.py -q tests/test_auth_
   bersama sebelum menambah proses atau replika. Body dibatasi 64 KiB.
 - Kata sandi login yang berakhir dengan NUL ditolak (`400 VALIDATION_ERROR`).
 
+### Kode kamera (C2/C3)
+
+Backend mengalokasikan `code` saat kamera dibuat, terlepas dari prefix
+`name`. Kode yang sudah ada tidak berubah saat nama kamera diedit.
+
 ### Log Deteksi C6 (`GET /api/v1/cameras/event-counts`)
 
 - `event_count` selalu angka: jumlah baris deteksi yang tersimpan dalam

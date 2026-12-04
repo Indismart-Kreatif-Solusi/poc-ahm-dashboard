@@ -80,32 +80,6 @@ def test_create_camera_generates_next_code(session, zone_factory, camera_factory
     assert camera["status"] == "offline"
 
 
-def test_create_camera_reuses_code_from_name(session, zone_factory):
-    zone = zone_factory()
-
-    camera = master.create_camera(
-        session,
-        name="cam-07 pintu",
-        stream_url="rtsp://new",
-        zone_id=zone.id,
-        is_active=True,
-    )
-
-    assert camera["code"] == "CAM-07"
-
-
-def test_create_camera_rejects_taken_name_code(session, zone_factory, camera_factory):
-    zone = zone_factory()
-    camera_factory(zone, code="CAM-07")
-
-    with pytest.raises(AppError) as exc_info:
-        master.create_camera(
-            session, name="CAM-07 pintu", stream_url="rtsp://new",
-            zone_id=zone.id, is_active=True,
-        )
-    assert exc_info.value.status_code == 409
-
-
 @pytest.mark.parametrize(
     ("is_active", "is_online", "expected"),
     [
@@ -158,16 +132,6 @@ def test_camera_detail_formats_last_seen_in_wib(zone_factory):
     }
 
 
-def test_create_camera_rejects_name_code_exceeding_column(session, zone_factory):
-    zone = zone_factory()
-    with pytest.raises(AppError) as exc_info:
-        master.create_camera(
-            session, name="CAM-12345678901234567", stream_url="rtsp://new",
-            zone_id=zone.id, is_active=True,
-        )
-    assert exc_info.value.status_code == 400
-
-
 def test_create_camera_counts_lowercase_codes(session, zone_factory, camera_factory):
     zone = zone_factory()
     camera_factory(zone, code="cam-01")
@@ -183,13 +147,22 @@ def test_create_camera_counts_lowercase_codes(session, zone_factory, camera_fact
     assert camera["code"] == "CAM-02"
 
 
-def test_create_camera_rejects_code_overflow(
+def test_create_camera_allocates_last_code_before_overflow(
     session, zone_factory, camera_factory
 ):
     zone = zone_factory()
-    camera_factory(zone, code="CAM-9999999999999999")
+    camera_factory(zone, code="CAM-9999999999999998")
 
-    with pytest.raises(AppError, match="Kode kamera sudah habis"):
+    camera = master.create_camera(
+        session,
+        name="Kamera Terakhir",
+        stream_url="rtsp://last",
+        zone_id=zone.id,
+        is_active=True,
+    )
+    assert camera["code"] == "CAM-9999999999999999"
+
+    with pytest.raises(AppError, match="Kode kamera sudah habis") as exc_info:
         master.create_camera(
             session,
             name="Kamera Baru",
@@ -197,3 +170,4 @@ def test_create_camera_rejects_code_overflow(
             zone_id=zone.id,
             is_active=True,
         )
+    assert exc_info.value.status_code == 409

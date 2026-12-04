@@ -224,21 +224,6 @@ def _next_camera_code(session: Session) -> str:
     return next_code
 
 
-def _camera_code_from_name(session: Session, name: str) -> str:
-    match = re.match(r"^(CAM-\d+)", name.strip(), re.IGNORECASE)
-    if match:
-        code = match.group(1).upper()
-        if len(code) > CAMERA_CODE_MAX_LENGTH:
-            raise AppError(400, "VALIDATION_ERROR", "Kode kamera terlalu panjang")
-        exists = session.execute(
-            select(col(Camera.id)).where(func.lower(col(Camera.code)) == code.lower())
-        ).first()
-        if exists is not None:
-            raise AppError(409, "CONFLICT", "Kode kamera sudah dipakai")
-        return code
-    return _next_camera_code(session)
-
-
 def create_camera(
     session: Session,
     *,
@@ -265,7 +250,7 @@ def create_camera(
         raise AppError(409, "CONFLICT", "Nama kamera sudah dipakai")
     camera = Camera(
         zone_id=zone_id,
-        code=_camera_code_from_name(session, name),
+        code=_next_camera_code(session),
         name=name.strip(),
         stream_url=stream_url,
         is_active=is_active,
