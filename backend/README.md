@@ -22,6 +22,9 @@ FastAPI + SQLModel + PostgreSQL + Alembic.
 | C4   | `DELETE` | `/api/v1/cameras/{camera_id}`         | `admin`                                      |
 | C6   | `GET`    | `/api/v1/cameras/event-counts`        | `admin`, `viewer`                            |
 | C6b  | `GET`    | `/api/v1/cameras/event-counts/stream` | `admin`, `viewer`                            |
+| O1   | `GET`    | `/api/v1/occupancy/summary`           | `admin`, `viewer`                            |
+| O2   | `GET`    | `/api/v1/occupancy/zones`             | `admin`, `viewer`                            |
+| O3   | `GET`    | `/api/v1/occupancy/timeseries`        | `admin`, `viewer`                            |
 | —    | `GET`    | `/health`                             | Publik                                       |
 
 ## Menjalankan backend secara lokal
@@ -93,9 +96,10 @@ uv run --locked --no-sync python scripts/test_integration.py -q tests/test_auth_
 
 ### Sesi dan batas permintaan
 
-- Refresh merotasi token tanpa _grace period_. Simpan token penerus sebelum
-  refresh berikutnya. Refresh paralel atau retry setelah respons hilang bisa
-  terdeteksi sebagai reuse dan mencabut sesi terkait, bukan sesi login lain.
+- `POST /api/v1/auth/refresh` menerima `{"refresh_token": "..."}` tanpa
+  access token. Respons `data` berisi `access_token`, `refresh_token` baru,
+  `token_type: "Bearer"`, dan `expires_in` (detik). Ganti pasangan token
+  tersimpan sebelum refresh berikutnya; token lama dicabut tanpa _grace period_.
   Permintaan yang sudah berjalan tidak dibatalkan.
 - Logout mencabut sesi bearer yang digunakan. Refresh token lama yang
   bertanda tangan valid, termasuk yang kedaluwarsa, hanya dapat dipakai
@@ -109,22 +113,35 @@ uv run --locked --no-sync python scripts/test_integration.py -q tests/test_auth_
   bersama sebelum menambah proses atau replika. Body dibatasi 64 KiB.
 - Kata sandi login yang berakhir dengan NUL ditolak (`400 VALIDATION_ERROR`).
 
+### Kode kamera (C2/C3)
+
+Backend mengalokasikan `code` saat kamera dibuat, terlepas dari prefix
+`name`. Kode yang sudah ada tidak berubah saat nama kamera diedit.
+
+### Log Deteksi C6 (`GET /api/v1/cameras/event-counts`)
+
+- `event_count` selalu angka: jumlah baris deteksi yang tersimpan dalam
+  periode, bukan jumlah kejadian unik. Kamera offline tetap menampilkan
+  hitungan.
+- Filter `zone_id` menghitung berdasarkan zona yang tercatat pada deteksi.
+  Baris menunjukkan zona yang dipilih dan mencakup kamera yang sekarang di
+  zona itu atau punya deteksi yang cocok di sana. Tanpa filter, satu baris
+  per kamera menjumlahkan semua zonanya dan menunjukkan lokasi sekarang.
+- Batas periode mengikuti kalender WIB dengan akhir eksklusif. Periode
+  yang mencakup sekarang berhenti pada waktu request. Baris dengan
+  `detected_at` pada atau sesudah batas akhir tidak ikut dihitung.
+
 ### Stream C6 (`GET /api/v1/cameras/event-counts/stream`)
 
-Endpoint ini mengirim snapshot hitungan `today` yang sama dengan
-`GET /api/v1/cameras/event-counts` sebagai SSE (`text/event-stream`).
+Stream mengirim snapshot `today` dengan kontrak yang sama seperti GET,
+sebagai SSE (`text/event-stream`).
 
 - Frame memakai `event: camera.event_counts.snapshot`; baris `data:` berisi
   envelope `ok(data)` yang identik dengan GET, tanpa `meta`. Setelah header
   200, stream hanya ditutup lewat EOF tanpa frame penutup khusus.
-- Hitungan `today`/`live`/`last_7_days`/`last_30_days`/`this_month` mencakup
-  seluruh hari kalender WIB berjalan: baris deteksi yang stempelnya lebih maju
-  dari jam dinding tetap dihitung, dan frame dihitung ulang tepat pada
-  pergantian hari WIB tanpa menunggu tulisan baru. Ini adalah kontrak _event time_, bukan clock
-  insert: timestamp kamera yang skew, timezone ganda, NTP jump, atau backfill
-  dapat menghasilkan `detected_at` di masa depan. Backend tidak menolak baris
-  tersebut karena itu akan memblokir replay/backfill; worker bertanggung jawab
-  mengirim event time yang benar.
+- Snapshot diperbarui pada penulisan terkait, saat timestamp deteksi yang
+  sudah tersimpan mulai memenuhi cutoff, dan saat hari WIB berganti. Dua
+  pemicu berbasis waktu itu tidak menunggu penulisan baru.
 - Keepalive dikirim sebagai komentar SSE setiap 15 detik saat idle. Recheck
   sesi Bearer berjalan di sesi DB pendek setiap 15 detik; kegagalan atau
   kedaluwarsa `exp` menutup stream. Respons menyetel
@@ -139,11 +156,30 @@ Endpoint ini mengirim snapshot hitungan `today` yang sama dengan
 - Klien harus menyambung ulang dengan backoff eksponensial saat EOF. Server
   mengirim EOF pada shutdown, kehilangan listener, recheck gagal, expiry, dan
   klien disconnect. Tidak ada resumption/`Last-Event-ID`.
-- `cameras.is_online` dan `last_seen_at` adalah kontrak writer/status
-  eksternal. API create/update kamera tidak menebak status dan selalu membuat
-  kamera baru `is_online=false`; tanpa writer status, kartu C6 menampilkan
-  `null` untuk kamera tersebut. Backend tidak menyimpulkan status dari laju
-  deteksi.
+- Writer eksternal tetap berwenang atas `cameras.is_online` dan
+  `last_seen_at`. Kamera baru dimulai offline dan kamera nonaktif selalu
+  tampil offline. Backend tidak menebak status dari umur heartbeat atau
+  jumlah deteksi.
+
+### Okupansi (O1–O3)
+
+- Hitungan okupansi direset setiap pukul 00.00 WIB. Periode yang mencakup
+  waktu saat ini berhenti pada waktu request (batas akhir eksklusif).
+- Status berdasarkan persentase kapasitas: Aman di bawah 85%, Waspada
+  mulai 85%, dan Kritis mulai 90%.
+  Status zona memakai rasio sebelum pembulatan.
+- `peak: null` berarti tidak ada deteksi dalam cakupan periode maupun
+  hitungan awal dari deteksi sebelumnya. Jika hanya ada deteksi `OUT` dan
+  okupansi tetap nol, puncak bernilai `0`.
+- Persentase perubahan bernilai `null` jika pembanding tidak tersedia atau
+  nilainya nol. Tren 15 menit tidak membandingkan hari WIB yang berbeda.
+  Periode 7/30 hari dibandingkan sampai hari dan jam yang sama; periode
+  bulan berjalan tidak memiliki pembanding jika bulan sebelumnya terlalu pendek.
+- `custom` yang mulai setelah hari ini ditolak (`400 VALIDATION_ERROR` pada
+  `start_date`). Rentang yang sudah mulai dihitung sampai waktu request jika
+  belum berakhir. O3 memakai bucket per jam untuk maksimal dua tanggal WIB
+  inklusif, atau per hari untuk rentang yang lebih panjang, kecuali granularity
+  ditentukan secara eksplisit.
 
 ### Menambah fitur
 

@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta
 from typing import Literal, assert_never
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 from sqlmodel import col
 
@@ -53,8 +53,6 @@ def _period_bounds(
             ) from None
         return start, wib_day_bounds(end_date)[1]
 
-    # Open-ended periods cover the full current WIB day: rows stamped ahead
-    # of the wall clock still count, so counts depend only on the day and data.
     today = wib_day(as_of)
     end_of_today = wib_day_bounds(today)[1]
     if period in ("live", "today"):
@@ -86,36 +84,39 @@ def camera_event_counts(
     if as_of is None:
         as_of = now_utc()
     start, end = _period_bounds(period, start_date, end_date, as_of)
-    count = (
-        select(func.count())
-        .correlate(Camera)
-        .where(
-            col(Detection.camera_id) == col(Camera.id),
-            col(Detection.detected_at) >= start,
-            col(Detection.detected_at) < end,
-        )
+    camera_id = col(Detection.camera_id)
+    detected_at = col(Detection.detected_at)
+    count = select(camera_id, func.count().label("event_count")).where(
+        detected_at >= start, detected_at < min(end, as_of)
     )
     # A camera's current zone and the historical detection's zone can differ.
     if zone_id is not None:
         count = count.where(col(Detection.zone_id) == zone_id)
-    stmt = select(Camera, col(Zone.name), count.scalar_subquery()).join(Zone)
+    counts = count.group_by(camera_id).subquery()
+    current_zone = col(Camera.zone_id)
+    attributed_zone = current_zone if zone_id is None else zone_id
+    stmt = (
+        select(Camera, col(Zone.id), col(Zone.name), func.coalesce(counts.c.event_count, 0))
+        .select_from(Camera)
+        .join(Zone, col(Zone.id) == attributed_zone)
+        .outerjoin(counts, counts.c.camera_id == col(Camera.id))
+    )
     if zone_id is not None:
-        stmt = stmt.where(col(Camera.zone_id) == zone_id)
+        stmt = stmt.where(or_(current_zone == zone_id, counts.c.camera_id.is_not(None)))
     stmt = stmt.order_by(func.length(col(Camera.code)), col(Camera.code))
 
     result = []
-    for camera, zone_name, event_count in session.execute(stmt):
-        status = camera_status(camera)
+    for camera, row_zone_id, zone_name, event_count in session.execute(stmt):
         result.append(
             {
                 "camera": {
                     "id": camera.id,
                     "code": camera.code,
                     "name": camera.name,
-                    "status": status,
+                    "status": camera_status(camera),
                 },
-                "zone": {"id": camera.zone_id, "name": zone_name},
-                "event_count": event_count if status == "online" else None,
+                "zone": {"id": row_zone_id, "name": zone_name},
+                "event_count": event_count,
             }
         )
     return result

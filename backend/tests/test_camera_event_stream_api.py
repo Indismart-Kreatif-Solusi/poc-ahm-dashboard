@@ -283,7 +283,7 @@ def test_snapshot_stream_matches_today_get(stream_client, engine):
             assert renamed["data"] == _get(stream_client, headers)
             assert renamed["data"][0]["camera"]["name"] == "Kamera Diganti"
 
-            # An offline camera renders null; an online empty one renders 0.
+            # Loss of heartbeat changes status, not the stored count.
             _execute(
                 engine,
                 "UPDATE cameras SET is_online = false WHERE id = %s",
@@ -292,7 +292,7 @@ def test_snapshot_stream_matches_today_get(stream_client, engine):
             offline = _await_data(unscoped_events, stream_client, headers)
             assert offline["data"] == _get(stream_client, headers)
             assert offline["data"][0]["camera"]["status"] == "offline"
-            assert offline["data"][0]["event_count"] is None
+            assert offline["data"][0]["event_count"] == 1
             assert _await_data(scoped_events, stream_client, headers, master.zone_id)[
                 "data"
             ] == _get(stream_client, headers, master.zone_id)
@@ -300,28 +300,38 @@ def test_snapshot_stream_matches_today_get(stream_client, engine):
             # Move a camera that still owns detections in the old zone.
             _execute(
                 engine,
-                "UPDATE cameras SET zone_id = %s, is_online = true WHERE id = %s",
+                "UPDATE cameras SET zone_id = %s WHERE id = %s",
                 (other_zone, master.camera_id),
             )
             moved = _await_data(unscoped_events, stream_client, headers)
             assert moved["data"] == _get(stream_client, headers)
             assert moved["data"][0]["zone"]["id"] == other_zone
             assert moved["data"][0]["event_count"] == 1
-            assert (
-                _await_data(scoped_events, stream_client, headers, master.zone_id)[
-                    "data"
-                ]
-                == _get(stream_client, headers, master.zone_id)
-                == []
-            )
+            historical = _await_data(
+                scoped_events, stream_client, headers, master.zone_id
+            )["data"]
+            assert historical == _get(stream_client, headers, master.zone_id)
+            assert historical[0]["zone"]["id"] == master.zone_id
+            assert historical[0]["camera"]["status"] == "offline"
+            assert historical[0]["event_count"] == 1
 
-        assert _get(stream_client, headers, master.zone_id) == []
+            # A write stamped with the old zone still dirties the old filter.
+            _insert_detection(engine, master)
+            updated = _await_data(
+                scoped_events, stream_client, headers, master.zone_id
+            )["data"]
+            assert updated[0]["zone"]["id"] == master.zone_id
+            assert updated[0]["event_count"] == 2
+
         with stream_client.stream(
             "GET", STREAM, headers=headers, params={"zone_id": other_zone}
         ) as new_zone:
-            assert _await_data(
+            current = _await_data(
                 _events(new_zone.iter_lines()), stream_client, headers, other_zone
-            )["data"] == _get(stream_client, headers, other_zone)
+            )["data"]
+            assert current == _get(stream_client, headers, other_zone)
+            assert current[0]["camera"]["status"] == "offline"
+            assert current[0]["event_count"] == 0
 
 
 # -- auth and query contract ---------------------------------------------

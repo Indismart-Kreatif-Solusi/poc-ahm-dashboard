@@ -1,4 +1,6 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
 
 from app.services import camera_events
 
@@ -17,16 +19,16 @@ def _counts(session, **overrides):
     return camera_events.camera_event_counts(session, **params)
 
 
-def test_today_counts_the_full_wib_day_regardless_of_wall_clock(
+def test_today_excludes_the_cutoff_and_future_rows(
     session, zone_factory, camera_factory, detection_factory
 ):
     zone = zone_factory()
     camera = camera_factory(zone, is_online=True)
+    detection_factory(zone, camera, detected_at=AS_OF - timedelta(microseconds=1))
     detection_factory(zone, camera, detected_at=AS_OF)
     detection_factory(zone, camera, detected_at=AS_OF + timedelta(seconds=30))
 
-    # Rows stamped at or ahead of the wall clock still count.
-    assert _counts(session, as_of=AS_OF)[0]["event_count"] == 2
+    assert _counts(session, as_of=AS_OF)[0]["event_count"] == 1
 
 
 def test_wib_rollover_switches_days_at_midnight(
@@ -37,12 +39,16 @@ def test_wib_rollover_switches_days_at_midnight(
     detection_factory(zone, camera, detected_at=AS_OF)
     detection_factory(zone, camera, detected_at=NEXT_WIB_MIDNIGHT)
 
-    assert _counts(session, as_of=AS_OF)[0]["event_count"] == 1
-    # Exactly midnight belongs to the new day.
-    assert _counts(session, as_of=NEXT_WIB_MIDNIGHT)[0]["event_count"] == 1
+    assert _counts(session, as_of=NEXT_WIB_MIDNIGHT - timedelta(microseconds=1))[0][
+        "event_count"
+    ] == 1
+    assert _counts(session, as_of=NEXT_WIB_MIDNIGHT)[0]["event_count"] == 0
+    assert _counts(session, as_of=NEXT_WIB_MIDNIGHT + timedelta(microseconds=1))[0][
+        "event_count"
+    ] == 1
 
 
-def test_named_periods_ignore_the_wall_clock_and_use_as_of(
+def test_live_and_today_use_the_explicit_cutoff(
     session, zone_factory, camera_factory, detection_factory, monkeypatch
 ):
     monkeypatch.setattr(
@@ -57,11 +63,38 @@ def test_named_periods_ignore_the_wall_clock_and_use_as_of(
     )
 
     for period in ("live", "today"):
-        assert _counts(session, period=period, as_of=AS_OF)[0]["event_count"] == 1
+        assert _counts(session, period=period, as_of=AS_OF)[0]["event_count"] == 0
         assert (
             _counts(session, period=period, as_of=NEXT_WIB_MIDNIGHT)[0]["event_count"]
             == 0
         )
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "want"),
+    [
+        (date(2025, 12, 31), date(2025, 12, 31), 1),
+        (date(2025, 12, 31), date(2026, 1, 2), 2),
+        (date(2026, 1, 2), date(2026, 1, 2), 0),
+    ],
+    ids=["past-day", "through-today", "future-only"],
+)
+def test_custom_intersects_inclusive_wib_dates_with_exclusive_cutoff(
+    session, zone_factory, camera_factory, detection_factory, start, end, want
+):
+    zone = zone_factory()
+    camera = camera_factory(zone, is_online=True)
+    for timestamp in (
+        datetime(2025, 12, 31, 16, 59, 59, 999999, tzinfo=UTC),
+        AS_OF - timedelta(microseconds=1),
+        AS_OF,
+        AS_OF + timedelta(hours=1),
+        NEXT_WIB_MIDNIGHT,
+    ):
+        detection_factory(zone, camera, detected_at=timestamp)
+
+    rows = _counts(session, period="custom", start_date=start, end_date=end, as_of=AS_OF)
+    assert rows[0]["event_count"] == want
 
 
 def test_default_as_of_reads_the_clock_once(
@@ -76,7 +109,7 @@ def test_default_as_of_reads_the_clock_once(
     monkeypatch.setattr(camera_events, "now_utc", fake_now)
     zone = zone_factory()
     camera = camera_factory(zone, is_online=True)
-    detection_factory(zone, camera, detected_at=AS_OF)
+    detection_factory(zone, camera, detected_at=AS_OF - timedelta(microseconds=1))
 
     assert _counts(session)[0]["event_count"] == 1
     assert len(calls) == 1

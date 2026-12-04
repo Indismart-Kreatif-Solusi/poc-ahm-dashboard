@@ -170,31 +170,86 @@ async def test_slow_subscriber_does_not_block_latest_snapshot(engine, master):
         await stream.aclose()
 
 
+async def test_pending_detection_refreshes_the_recorded_zone_without_new_write(
+    engine, master
+):
+    new_zone = master.add_zone()
+    due = BASE + timedelta(seconds=1)
+    with committed(engine) as connection:
+        connection.exec_driver_sql(
+            "UPDATE cameras SET zone_id = %s, is_online = false WHERE id = %s",
+            (new_zone, master.camera_id),
+        )
+        connection.commit()
+    _insert_detection(engine, master.zone_id, master.camera_id, due)
+
+    # Anchor a ticking simulated WIB day after the fixture commits: only the
+    # real refresh loop can publish when the already-stored detection is due.
+    started = time.monotonic()
+    stream = CameraEventStream(
+        engine,
+        now=lambda: BASE + timedelta(seconds=time.monotonic() - started),
+        coalesce_ms=0,
+    )
+    try:
+        async with stream.subscribe(zone_id=master.zone_id, user_id=1) as sub:
+            assert _payload((await _next(sub)).frame)["data"] == []
+            try:
+                arrival = await _next(sub, timeout=3)
+            except TimeoutError:
+                pytest.fail("the pending detection did not trigger a snapshot")
+            [row] = _payload(arrival.frame)["data"]
+            assert row["camera"]["id"] == master.camera_id
+            assert row["camera"]["status"] == "offline"
+            assert row["zone"]["id"] == master.zone_id
+            assert row["event_count"] == 1
+    finally:
+        await stream.aclose()
+
+
 async def test_midnight_refresh_rolls_the_wib_day_without_new_write(engine, master):
-    base = datetime(2026, 1, 1, 16, 59, 57, tzinfo=UTC)  # 23:59:57 WIB
-    clock = Clock(base)
+    base = datetime(2026, 1, 1, 16, 59, 59, tzinfo=UTC)  # 23:59:59 WIB
     _insert_detection(
         engine, master.zone_id, master.camera_id, base - timedelta(seconds=1)
     )
-    _insert_detection(
-        engine, master.zone_id, master.camera_id, base + timedelta(seconds=1)
+    started = time.monotonic()
+    stream = CameraEventStream(
+        engine,
+        now=lambda: base + timedelta(seconds=time.monotonic() - started),
+        coalesce_ms=0,
     )
-    stream = CameraEventStream(engine, now=clock, coalesce_ms=0)
     try:
         async with stream.subscribe(zone_id=master.zone_id, user_id=1) as sub:
             initial = await _next(sub)
-            # The full WIB day counts rows stamped ahead of the wall clock.
-            assert _count(initial.frame) == 2
+            assert _count(initial.frame) == 1
             assert initial.day == base.date()
 
-            # WIB rollover clears "today" without any new write.
-            clock.value = datetime(2026, 1, 1, 17, 0, 1, tzinfo=UTC)
-            stream._refresh_at = clock.value - timedelta(seconds=1)
-            stream._wake.set()
             rolled = await _next_matching(
                 sub, lambda snapshot: snapshot.day == datetime(2026, 1, 2).date()
             )
             assert _count(rolled.frame) == 0
+    finally:
+        await stream.aclose()
+
+
+async def test_clock_rewind_refreshes_same_wib_day_without_new_write(engine, master):
+    detected_at = BASE - timedelta(seconds=1)
+    _insert_detection(engine, master.zone_id, master.camera_id, detected_at)
+    clock = Clock(BASE)
+    stream = CameraEventStream(engine, now=clock, coalesce_ms=0)
+    try:
+        async with stream.subscribe(zone_id=master.zone_id, user_id=1) as sub:
+            initial = await _next(sub)
+            assert _count(initial.frame) == 1
+
+            clock.value = detected_at
+            stream._wake.set()  # Simulate the idle recheck without dirtying the filter.
+            try:
+                rewound = await _next(sub, timeout=2)
+            except TimeoutError:
+                pytest.fail("the idle clock recheck did not refresh the rewound snapshot")
+            assert rewound.day == initial.day
+            assert _count(rewound.frame) == 0
     finally:
         await stream.aclose()
 
@@ -321,7 +376,15 @@ async def test_snapshot_query_failure_retry_budget(engine, master):
         await stream.aclose()
 
 
-async def test_run_pass_discards_frame_when_day_changes_mid_pass(engine, master):
+@pytest.mark.parametrize(
+    "clock_delta", [timedelta(days=1), -timedelta(seconds=1)], ids=["next-day", "rewind"]
+)
+async def test_run_pass_discards_frame_when_clock_invalidates_it_mid_pass(
+    engine, master, clock_delta
+):
+    _insert_detection(
+        engine, master.zone_id, master.camera_id, BASE - timedelta(seconds=1)
+    )
     clock = Clock(BASE)
     stream = CameraEventStream(engine, now=clock, coalesce_ms=0)
     subscription = stream_module.Subscription(master.zone_id, 1)
@@ -335,14 +398,14 @@ async def test_run_pass_discards_frame_when_day_changes_mid_pass(engine, master)
         rows = original(zone_id, as_of)
         entered.set()
         if not release.wait(10):
-            raise RuntimeError("day-change barrier was never released")
+            raise RuntimeError("clock-change barrier was never released")
         return rows
 
     stream._read_rows = gated_read
     task = asyncio.create_task(stream._run_pass())
     try:
-        await asyncio.to_thread(entered.wait, 5)
-        clock.value = BASE + timedelta(days=1)
+        assert await asyncio.to_thread(entered.wait, 5)
+        clock.value = BASE + clock_delta
         release.set()
         await task
 
@@ -372,8 +435,7 @@ async def test_refresh_target_survives_query_failure_across_midnight(engine, mas
 
     stream._read_rows = failing_read
     await stream._run_pass()
-    refresh_at = stream._refresh_at
-    assert refresh_at is not None
+    assert stream._refresh_windows[master.zone_id][1] == wib_day_bounds(BASE.date())[1]
 
     clock.value = BASE + timedelta(days=1)
     stream._read_rows = original
@@ -521,7 +583,7 @@ async def test_new_subscriber_does_not_get_inflight_pass_frame():
     def slow_read(zone_id, as_of):
         entered.set()
         assert release.wait(10)
-        return []
+        return [], None
 
     stream._read_rows = slow_read
     pass_task = asyncio.create_task(stream._run_pass())
@@ -533,7 +595,7 @@ async def test_new_subscriber_does_not_get_inflight_pass_frame():
     await pass_task
 
     assert sub2.snapshots.empty()
-    stream._read_rows = lambda zone_id, as_of: []
+    stream._read_rows = lambda zone_id, as_of: ([], None)
     await stream._run_pass()
     snapshot = await asyncio.wait_for(sub2.snapshots.get(), 1)
     assert snapshot.day == BASE.date()
@@ -541,6 +603,40 @@ async def test_new_subscriber_does_not_get_inflight_pass_frame():
     await ctx2.__aexit__(None, None, None)
     await ctx1.__aexit__(None, None, None)
     await stream.aclose()
+
+
+async def test_reopened_filter_does_not_inherit_inflight_snapshot_or_deadline():
+    stream = CameraEventStream(cast(Engine, None), now=Clock(BASE), coalesce_ms=0)
+    stream._started = True
+    stream._ready.set()
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow_read(zone_id, as_of):
+        entered.set()
+        assert release.wait(5)
+        return [], None
+
+    stream._read_rows = slow_read
+    task = None
+    try:
+        async with stream.subscribe(zone_id=1, user_id=1) as original:
+            task = asyncio.create_task(stream._run_pass())
+            assert await asyncio.to_thread(entered.wait, 2)
+        async with stream.subscribe(zone_id=1, user_id=2) as reopened:
+            release.set()
+            await task
+            assert original.snapshots.empty()
+            assert reopened.snapshots.empty()
+            assert 1 not in stream._refresh_windows
+            stream._read_rows = lambda zone_id, as_of: ([], None)
+            await stream._run_pass()
+            await _next(reopened)
+    finally:
+        release.set()
+        if task is not None and not task.done():
+            await task
+        await stream.aclose()
 
 
 async def test_partial_filter_failure_keeps_other_zone_open():
@@ -556,7 +652,7 @@ async def test_partial_filter_failure_keeps_other_zone_open():
     def read(zone_id, as_of):
         if zone_id == 2:
             raise RuntimeError("zone 2 query failed")
-        return []
+        return [], None
 
     stream._read_rows = read
     for _ in range(3):
@@ -604,7 +700,7 @@ async def test_refresh_deadline_uses_wib_midnight():
     try:
         stream._filters[None] = {stream_module.Subscription(None, 1)}
         stream._dirty.add(None)
-        stream._read_rows = lambda zone_id, as_of: []
+        stream._read_rows = lambda zone_id, as_of: ([], None)
         await stream._run_pass()
         timeout = stream._next_timeout()
         assert timeout is not None and 0 < timeout <= 2
@@ -612,17 +708,16 @@ async def test_refresh_deadline_uses_wib_midnight():
         await stream.aclose()
 
 
-async def test_refresh_deadline_is_wib_midnight_only():
-    # 10:00 WIB: only the WIB-day boundary may schedule the next pass.
+async def test_refresh_deadline_without_pending_detections_is_wib_midnight():
+    # 10:00 WIB: a distant wall-clock recheck does not imply a DB pass.
     base = datetime(2026, 1, 1, 3, tzinfo=UTC)
     stream = CameraEventStream(cast(Engine, None), now=Clock(base))
     try:
         stream._filters[None] = {stream_module.Subscription(None, 1)}
         stream._dirty.add(None)
-        stream._read_rows = lambda zone_id, as_of: []
+        stream._read_rows = lambda zone_id, as_of: ([], None)
         await stream._run_pass()
-        refresh_at = stream._refresh_at
-        assert refresh_at is not None
+        _, refresh_at = stream._refresh_windows[None]
         assert refresh_at == wib_day_bounds(base.date())[1]
         assert (refresh_at - base).total_seconds() == 14 * 60 * 60
         timeout = stream._next_timeout()
@@ -631,33 +726,34 @@ async def test_refresh_deadline_is_wib_midnight_only():
         await stream.aclose()
 
 
-async def test_promote_due_does_no_database_work_before_boundary():
-    stream = CameraEventStream(cast(Engine, None), now=Clock(BASE))
+async def test_promote_due_marks_only_filters_outside_their_refresh_window():
+    clock = Clock(BASE)
+    stream = CameraEventStream(cast(Engine, None), now=clock)
     try:
-        stream._filters[None] = {stream_module.Subscription(None, 1)}
-        stream._refresh_at = wib_day_bounds(BASE.date())[1]
+        stream._filters = {
+            zone_id: {stream_module.Subscription(zone_id, 1)} for zone_id in (1, 2)
+        }
+        deadline = BASE + timedelta(microseconds=1)
+        stream._refresh_windows = {
+            1: (BASE, deadline),
+            2: (BASE - timedelta(seconds=1), wib_day_bounds(BASE.date())[1]),
+        }
 
-        def fail_read(zone_id, as_of):
-            raise AssertionError("read_rows must not run before the boundary")
-
-        stream._read_rows = fail_read
         stream._promote_due()
         assert stream._dirty == set()
 
-        refresh_at = stream._refresh_at
-        assert refresh_at is not None
-        stream._now = Clock(refresh_at + timedelta(seconds=1))
+        clock.value = deadline
         stream._promote_due()
-        assert stream._dirty == {None}
+        assert stream._dirty == {1}
     finally:
         await stream.aclose()
 
 
-async def test_idle_reset_clears_refresh_target():
+async def test_idle_reset_clears_refresh_windows():
     stream = CameraEventStream(cast(Engine, None), now=Clock(BASE))
-    stream._refresh_at = wib_day_bounds(BASE.date())[1]
+    stream._refresh_windows[None] = (BASE, wib_day_bounds(BASE.date())[1])
     stream._reset_idle_failure_episode()
-    assert stream._refresh_at is None
+    assert not stream._refresh_windows
     assert stream._next_timeout() is None
     await stream.aclose()
 
