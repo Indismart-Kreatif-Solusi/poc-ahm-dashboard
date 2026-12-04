@@ -96,9 +96,10 @@ uv run --locked --no-sync python scripts/test_integration.py -q tests/test_auth_
 
 ### Sesi dan batas permintaan
 
-- Refresh merotasi token tanpa _grace period_. Simpan token penerus sebelum
-  refresh berikutnya. Refresh paralel atau retry setelah respons hilang bisa
-  terdeteksi sebagai reuse dan mencabut sesi terkait, bukan sesi login lain.
+- `POST /api/v1/auth/refresh` menerima `{"refresh_token": "..."}` tanpa
+  access token. Respons `data` berisi `access_token`, `refresh_token` baru,
+  `token_type: "Bearer"`, dan `expires_in` (detik). Ganti pasangan token
+  tersimpan sebelum refresh berikutnya; token lama dicabut tanpa _grace period_.
   Permintaan yang sudah berjalan tidak dibatalkan.
 - Logout mencabut sesi bearer yang digunakan. Refresh token lama yang
   bertanda tangan valid, termasuk yang kedaluwarsa, hanya dapat dipakai
