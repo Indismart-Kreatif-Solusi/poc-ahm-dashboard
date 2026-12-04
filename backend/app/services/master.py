@@ -72,7 +72,10 @@ def name_taken(
 def first_floor(session: Session) -> Floor:
     floor = (
         session.execute(
-            select(Floor).where(col(Floor.is_active).is_(True)).order_by(col(Floor.id)).limit(1)
+            select(Floor)
+            .where(col(Floor.is_active).is_(True))
+            .order_by(col(Floor.id))
+            .limit(1)
         )
         .scalars()
         .first()
@@ -172,11 +175,14 @@ def list_cameras(
     return [(camera, zone) for camera, zone in session.execute(stmt).all()]
 
 
-def camera_counts(session: Session) -> dict:
-    """Fleet-wide counts for the C1 header ("6 kamera · 5 online"), ignoring filters."""
-    total, online = session.execute(
-        select(func.count(), func.count().filter(_online_filter())).select_from(Camera)
-    ).one()
+def camera_counts(session: Session, *, zone_id: int | None = None) -> dict:
+    """Counts for the C1 header, optionally zone-scoped."""
+    stmt = select(func.count(), func.count().filter(_online_filter())).select_from(
+        Camera
+    )
+    if zone_id is not None:
+        stmt = stmt.where(col(Camera.zone_id) == zone_id)
+    total, online = session.execute(stmt).one()
     return {"total": total, "online": online, "offline": total - online}
 
 

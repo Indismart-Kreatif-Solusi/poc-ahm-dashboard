@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 from typing import cast
 
 from fastapi import FastAPI, Request
@@ -29,6 +30,7 @@ from app.core.middleware import (
 from app.core.request_logging import RequestLoggingMiddleware, redact_exception_details
 from app.database import engine
 from app.routes import auth, cameras, zones
+from app.services.camera_event_stream import CameraEventStream
 
 settings.validate_auth()
 
@@ -36,14 +38,28 @@ logging.basicConfig(format="%(message)s")
 for logger in (
     logging.getLogger("uvicorn.error"),
     logging.getLogger("psycopg"),
+    logging.getLogger("app.services.camera_event_stream"),
     cast(logging.Logger, engine.pool.logger),
 ):
     logger.addFilter(redact_exception_details)
 
 
+@asynccontextmanager
+async def _lifespan(_: FastAPI):
+    # Created eagerly but started lazily: no LISTEN session or task runs until
+    # the first stream subscribes.
+    stream = CameraEventStream(engine)
+    try:
+        yield {"c6_stream": stream}
+    finally:
+        await stream.aclose()
+
+
 class _App(FastAPI):
     def __init__(self):
-        super().__init__(title=settings.PROJECT_NAME, max_body_size=None)
+        super().__init__(
+            title=settings.PROJECT_NAME, max_body_size=None, lifespan=_lifespan
+        )
         cors = LimitedCORSMiddleware(
             super().__call__,
             allow_origins=[settings.FRONTEND_HOST],

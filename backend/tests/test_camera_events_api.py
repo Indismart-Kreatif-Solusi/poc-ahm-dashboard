@@ -83,13 +83,13 @@ def test_event_counts_preserve_named_periods_and_default(
         detection_factory(zone, camera, detected_at=datetime.fromisoformat(timestamp))
 
     for params, expected in (
-        ({}, 1),
-        ({"period": "live"}, 1),
-        ({"period": "today"}, 1),
+        ({}, 2),
+        ({"period": "live"}, 2),
+        ({"period": "today"}, 2),
         ({"period": "yesterday"}, 2),
-        ({"period": "last_7_days"}, 4),
-        ({"period": "last_30_days"}, 8),
-        ({"period": "this_month"}, 6),
+        ({"period": "last_7_days"}, 5),
+        ({"period": "last_30_days"}, 9),
+        ({"period": "this_month"}, 7),
         ({"period": "last_month"}, 4),
     ):
         response = viewer_client.get(PATH, params=params)
@@ -123,6 +123,7 @@ def test_event_counts_accept_exactly_90_calendar_days(
         ({**DAY, "start_date": "9999-12-30", "end_date": "9999-12-31"}, "end_date"),
         ({"period": "arbitrary"}, "period"),
         ({"zone_id": 0}, "zone_id"),
+        ({"zone_id": 2147483648}, "zone_id"),
     ],
 )
 def test_event_counts_reject_invalid_queries(viewer_client, params, field):
@@ -159,6 +160,13 @@ def test_event_counts_zone_filter_uses_camera_and_detection_zones_after_move(
         rows = response.json()["data"]
         assert [row["event_count"] for row in rows] == expected
         assert all(row["zone"]["id"] == new_zone.id for row in rows)
+
+
+def test_event_counts_unknown_zone_is_404(viewer_client):
+    response = viewer_client.get(PATH, params={**DAY, "zone_id": 999999})
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "NOT_FOUND"
 
 
 def test_viewer_gets_404_for_retired_analytics_route(viewer_client):

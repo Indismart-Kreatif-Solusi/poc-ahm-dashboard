@@ -37,6 +37,20 @@ def test_deps_is_auth_only():
     assert "Zone" not in source
 
 
+def test_adapters_do_not_import_routes():
+    for path in (APP / "adapters").glob("*.py"):
+        imports = _imports(path)
+        assert not any(name.startswith("app.routes") for name in imports), path
+
+
+def test_services_do_not_import_routes_or_adapters():
+    for path in (APP / "services").glob("*.py"):
+        imports = _imports(path)
+        assert not any(
+            name.startswith(("app.routes", "app.adapters")) for name in imports
+        ), path
+
+
 def test_core_does_not_know_component_constraints():
     source = (APP / "core" / "errors.py").read_text(encoding="utf-8")
     assert "uq_zones" not in source

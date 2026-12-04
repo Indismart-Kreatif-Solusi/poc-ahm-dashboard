@@ -6,11 +6,20 @@ from pydantic import Field, field_validator
 
 from app.schemas.common import JsonInteger, StrictModel
 
+ZONE_ID_MIN = 1
+ZONE_ID_MAX = 2_147_483_647
+
+
+class CameraEventStreamQuery(StrictModel):
+    """Query model for the SSE stream: only the active-day zone filter."""
+
+    zone_id: int | None = Field(default=None, ge=ZONE_ID_MIN, le=ZONE_ID_MAX)
+
 
 class CameraWrite(StrictModel):
     name: str = Field(min_length=1, max_length=100)
     stream_url: str = Field(min_length=1, max_length=500)
-    zone_id: JsonInteger = Field(ge=1, le=2_147_483_647)
+    zone_id: JsonInteger = Field(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)
     is_active: bool = True
 
     @field_validator("name")
