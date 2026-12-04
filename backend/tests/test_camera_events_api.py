@@ -14,8 +14,10 @@ def test_viewer_event_counts_keep_order_status_and_inclusive_wib_dates(
     counted = camera_factory(zone, code="CAM-03", is_online=True)
     empty = camera_factory(zone, code="CAM-10", is_online=True)
     inactive = camera_factory(zone, code="CAM-21", is_online=True, is_active=False)
+    offline_empty = camera_factory(zone, code="CAM-20")
     start = datetime(2025, 12, 31, 17, tzinfo=UTC)
     next_day = datetime(2026, 1, 1, 17, tzinfo=UTC)
+    detection_factory(zone, counted, detected_at=start)
     detection_factory(zone, counted, detected_at=start)
     detection_factory(
         zone,
@@ -49,10 +51,11 @@ def test_viewer_event_counts_keep_order_status_and_inclusive_wib_dates(
                 "event_count": count,
             }
             for camera, status, count in (
-                (counted, "online", 2),
+                (counted, "online", 3),
                 (empty, "online", 0),
-                (inactive, "offline", None),
-                (offline, "offline", None),
+                (offline_empty, "offline", 0),
+                (inactive, "offline", 1),
+                (offline, "offline", 1),
             )
         ],
     }
@@ -79,17 +82,18 @@ def test_event_counts_preserve_named_periods_and_default(
         "2026-04-09T16:59:59+00:00",
         "2026-04-09T17:00:00+00:00",
         "2026-04-10T04:00:00+00:00",
+        "2026-04-10T04:00:01+00:00",
     ):
         detection_factory(zone, camera, detected_at=datetime.fromisoformat(timestamp))
 
     for params, expected in (
-        ({}, 2),
-        ({"period": "live"}, 2),
-        ({"period": "today"}, 2),
+        ({}, 1),
+        ({"period": "live"}, 1),
+        ({"period": "today"}, 1),
         ({"period": "yesterday"}, 2),
-        ({"period": "last_7_days"}, 5),
-        ({"period": "last_30_days"}, 9),
-        ({"period": "this_month"}, 7),
+        ({"period": "last_7_days"}, 4),
+        ({"period": "last_30_days"}, 8),
+        ({"period": "this_month"}, 6),
         ({"period": "last_month"}, 4),
     ):
         response = viewer_client.get(PATH, params=params)
@@ -141,6 +145,7 @@ def test_event_counts_zone_filter_uses_camera_and_detection_zones_after_move(
     old_zone = zone_factory()
     new_zone = zone_factory()
     camera = camera_factory(old_zone, is_online=True)
+    empty = camera_factory(old_zone, is_online=True)
     detection_factory(old_zone, camera)
 
     moved = admin_client.put(
@@ -151,15 +156,31 @@ def test_event_counts_zone_filter_uses_camera_and_detection_zones_after_move(
     detection_factory(new_zone, camera)
 
     for params, expected in (
-        (DAY, [2]),
-        ({**DAY, "zone_id": old_zone.id}, []),
-        ({**DAY, "zone_id": new_zone.id}, [1]),
+        (DAY, [(camera.id, new_zone, 2), (empty.id, old_zone, 0)]),
+        (
+            {**DAY, "zone_id": old_zone.id},
+            [(camera.id, old_zone, 1), (empty.id, old_zone, 0)],
+        ),
+        ({**DAY, "zone_id": new_zone.id}, [(camera.id, new_zone, 1)]),
+        (
+            {
+                **DAY,
+                "start_date": "2025-12-31",
+                "end_date": "2025-12-31",
+                "zone_id": old_zone.id,
+            },
+            [(empty.id, old_zone, 0)],
+        ),
     ):
         response = viewer_client.get(PATH, params=params)
         assert response.status_code == 200
-        rows = response.json()["data"]
-        assert [row["event_count"] for row in rows] == expected
-        assert all(row["zone"]["id"] == new_zone.id for row in rows)
+        assert [
+            (row["camera"]["id"], row["zone"], row["event_count"])
+            for row in response.json()["data"]
+        ] == [
+            (camera_id, {"id": zone.id, "name": zone.name}, count)
+            for camera_id, zone, count in expected
+        ]
 
 
 def test_event_counts_unknown_zone_is_404(viewer_client):

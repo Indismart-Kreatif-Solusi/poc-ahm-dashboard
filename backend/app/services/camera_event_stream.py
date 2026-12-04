@@ -20,13 +20,15 @@ from uuid import uuid4
 import psycopg
 from fastapi.sse import format_sse_event
 from psycopg import sql
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
+from sqlmodel import col
 
 from app.core.envelope import ok
 from app.core.errors import AppError
 from app.core.time import now_utc, wib_day, wib_day_bounds
+from app.models import Detection
 from app.services.camera_events import camera_event_counts
 
 logger = logging.getLogger(__name__)
@@ -166,7 +168,8 @@ class CameraEventStream:
         self._failures = 0
         self._key_failures: dict[int | None, int] = {}
         self._query_healthy = True
-        self._refresh_at: datetime | None = None
+        # Valid wall-clock interval [as_of, next_due) for each live filter.
+        self._refresh_windows: dict[int | None, tuple[datetime, datetime]] = {}
         self._retry_at: float | None = None
 
     @property
@@ -237,7 +240,7 @@ class CameraEventStream:
         self._failures = 0
         self._query_healthy = True
         self._retry_at = None
-        self._refresh_at = None
+        self._refresh_windows.clear()
 
     def _release(self, subscription: Subscription) -> None:
         self._release_capacity(subscription.user_id)
@@ -249,10 +252,12 @@ class CameraEventStream:
         self._dirty.discard(subscription.zone_id)
         self._retry_keys.discard(subscription.zone_id)
         self._key_failures.pop(subscription.zone_id, None)
+        self._refresh_windows.pop(subscription.zone_id, None)
         if subscribers is not None:
             self._filters.pop(subscription.zone_id, None)
         if not self._filters:
             self._reset_idle_failure_episode()
+        self._wake.set()
 
     async def _ensure_ready(self) -> None:
         if self._closed or self._failed:
@@ -308,6 +313,7 @@ class CameraEventStream:
         self._filters.clear()
         self._dirty.clear()
         self._retry_keys.clear()
+        self._refresh_windows.clear()
 
     # refresh loop
 
@@ -352,9 +358,16 @@ class CameraEventStream:
             keys = set(self._retry_keys) or set(self._filters)
             self._retry_keys.clear()
             self._mark_dirty(keys)
-        if self._refresh_at is not None and self._now() >= self._refresh_at:
-            self._refresh_at = None
-            self._mark_dirty(set(self._filters))
+        if self._refresh_windows:
+            wall_now = self._now()
+            due = {
+                key
+                for key, (as_of, deadline) in self._refresh_windows.items()
+                if not as_of <= wall_now < deadline
+            }
+            for key in due:
+                del self._refresh_windows[key]
+            self._mark_dirty(due, immediate=True)
 
     def _next_timeout(self) -> float | None:
         now = time.monotonic()
@@ -366,10 +379,11 @@ class CameraEventStream:
         if self._dirty:
             base = self._coalesce_from if self._coalesce_from is not None else now
             waits.append(base + self._coalesce_s - now)
-        if self._refresh_at is not None:
-            # Re-check the wall clock at least once a minute; the wake does no
-            # DB work unless the WIB-day boundary has actually been crossed.
-            remaining = (self._refresh_at - self._now()).total_seconds()
+        if self._refresh_windows:
+            # Re-check the wall clock at least once a minute; only affected
+            # filters need a query after a jump.
+            next_due = min(deadline for _, deadline in self._refresh_windows.values())
+            remaining = (next_due - self._now()).total_seconds()
             waits.append(min(60.0, max(0.0, remaining)))
         if not waits:
             return None
@@ -406,12 +420,12 @@ class CameraEventStream:
         if not self._dirty:
             self._coalesce_from = None
             return
-        keys = list(self._dirty)
+        filter_groups = {key: self._filters[key] for key in self._dirty}
         self._dirty.clear()
         self._coalesce_from = None
         # Freeze the audience before I/O. A subscriber that registers during the
         # query gets its own dirty pass; it must not receive a pre-registration frame.
-        subscribers_by_key = {key: set(self._filters.get(key, ())) for key in keys}
+        subscribers_by_key = {key: group.copy() for key, group in filter_groups.items()}
 
         as_of = self._now()
         day = wib_day(as_of)
@@ -426,35 +440,48 @@ class CameraEventStream:
                 )
 
         results = await asyncio.gather(
-            *(read(key) for key in keys), return_exceptions=True
+            *(read(key) for key in filter_groups), return_exceptions=True
         )
-        success = [
-            (key, rows)
-            for key, rows in zip(keys, results)
-            if not isinstance(rows, BaseException)
-        ]
-        failed = [
-            key for key, rows in zip(keys, results) if isinstance(rows, BaseException)
-        ]
+        # A filter may disappear and reopen with the same key during I/O.
+        # Only the original live group can inherit this pass's deadline or failure.
+        success = []
+        failed = []
+        for key, result in zip(filter_groups, results):
+            if self._filters.get(key) is not filter_groups[key]:
+                continue
+            if isinstance(result, BaseException):
+                failed.append(key)
+            else:
+                success.append((key, result))
+        if not success and not failed:
+            return
 
-        if generation != self._generation or wib_day(self._now()) != day:
-            # Epoch or day moved under us: recompute instead of publishing.
+        wall_now = self._now()
+        if generation != self._generation or wall_now < as_of or wib_day(wall_now) != day:
+            # Epoch/day change or clock rewind: recompute instead of publishing.
             # `_failures` resets here, but `_query_healthy` deliberately does
             # not: a listener reconnect does not prove the DB recovered.
             self._failures = 0
             self._key_failures.clear()
             self._retry_at = None
             self._retry_keys.clear()
-            self._mark_dirty(keys, immediate=True)
+            self._mark_dirty(filter_groups, immediate=True)
             return
 
         if success:
             self._failures = 0
             self._query_healthy = True
 
-        for key, rows in success:
+        midnight = wib_day_bounds(day)[1]
+        for key, (rows, pending_at) in success:
             self._key_failures.pop(key, None)
-            subscribers = subscribers_by_key.get(key, set())
+            deadline = (
+                min(midnight, pending_at + datetime.resolution)
+                if pending_at is not None
+                else midnight
+            )
+            self._refresh_windows[key] = (as_of, deadline)
+            subscribers = subscribers_by_key[key] & filter_groups[key]
             if not subscribers:
                 continue
             frame = format_sse_event(
@@ -473,9 +500,11 @@ class CameraEventStream:
                 self._key_failures.pop(key, None)
                 self._dirty.discard(key)
                 self._retry_keys.discard(key)
-                for subscription in subscribers_by_key.get(key, ()):
+                self._refresh_windows.pop(key, None)
+                for subscription in subscribers_by_key[key] & filter_groups[key]:
                     subscription.closed.set()
             else:
+                self._refresh_windows.setdefault(key, (as_of, midnight))
                 self._key_failures[key] = failures
                 self._retry_keys.add(key)
                 self._mark_dirty({key})
@@ -487,10 +516,6 @@ class CameraEventStream:
         else:
             self._retry_at = None
             self._retry_keys.clear()
-
-        # Recompute exactly at the WIB-day boundary: "today" changes there
-        # without any database write, so no trigger can signal it.
-        self._refresh_at = wib_day_bounds(day)[1]
 
     def _query_failed(self) -> None:
         self._failures += 1
@@ -505,13 +530,15 @@ class CameraEventStream:
                 for subscription in subscribers:
                     subscription.closed.set()
 
-    def _read_rows(self, zone_id: int | None, as_of: datetime) -> list[dict]:
+    def _read_rows(
+        self, zone_id: int | None, as_of: datetime
+    ) -> tuple[list[dict], datetime | None]:
         with self._read_gate.slot(self._query_timeout_s + 0.5):
             if self._closed:
-                return []
+                return [], None
             with Session(self._engine) as session:
                 self._apply_timeout(session)
-                return camera_event_counts(
+                rows = camera_event_counts(
                     session,
                     period="today",
                     start_date=None,
@@ -519,6 +546,14 @@ class CameraEventStream:
                     zone_id=zone_id,
                     as_of=as_of,
                 )
+                detected_at = col(Detection.detected_at)
+                midnight = wib_day_bounds(wib_day(as_of))[1]
+                pending = select(detected_at).where(
+                    detected_at >= as_of, detected_at < midnight
+                )
+                if zone_id is not None:
+                    pending = pending.where(col(Detection.zone_id) == zone_id)
+                return rows, session.scalar(pending.order_by(detected_at).limit(1))
 
     def _apply_timeout(self, session: Session) -> None:
         milliseconds = max(1, int(self._query_timeout_s * 1000))

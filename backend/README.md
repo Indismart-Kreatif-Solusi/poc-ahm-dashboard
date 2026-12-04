@@ -112,22 +112,30 @@ uv run --locked --no-sync python scripts/test_integration.py -q tests/test_auth_
   bersama sebelum menambah proses atau replika. Body dibatasi 64 KiB.
 - Kata sandi login yang berakhir dengan NUL ditolak (`400 VALIDATION_ERROR`).
 
+### Log Deteksi C6 (`GET /api/v1/cameras/event-counts`)
+
+- `event_count` selalu angka: jumlah baris deteksi yang tersimpan dalam
+  periode, bukan jumlah kejadian unik. Kamera offline tetap menampilkan
+  hitungan.
+- Filter `zone_id` menghitung berdasarkan zona yang tercatat pada deteksi.
+  Baris menunjukkan zona yang dipilih dan mencakup kamera yang sekarang di
+  zona itu atau punya deteksi yang cocok di sana. Tanpa filter, satu baris
+  per kamera menjumlahkan semua zonanya dan menunjukkan lokasi sekarang.
+- Batas periode mengikuti kalender WIB dengan akhir eksklusif. Periode
+  yang mencakup sekarang berhenti pada waktu request. Baris dengan
+  `detected_at` pada atau sesudah batas akhir tidak ikut dihitung.
+
 ### Stream C6 (`GET /api/v1/cameras/event-counts/stream`)
 
-Endpoint ini mengirim snapshot hitungan `today` yang sama dengan
-`GET /api/v1/cameras/event-counts` sebagai SSE (`text/event-stream`).
+Stream mengirim snapshot `today` dengan kontrak yang sama seperti GET,
+sebagai SSE (`text/event-stream`).
 
 - Frame memakai `event: camera.event_counts.snapshot`; baris `data:` berisi
   envelope `ok(data)` yang identik dengan GET, tanpa `meta`. Setelah header
   200, stream hanya ditutup lewat EOF tanpa frame penutup khusus.
-- Hitungan `today`/`live`/`last_7_days`/`last_30_days`/`this_month` mencakup
-  seluruh hari kalender WIB berjalan: baris deteksi yang stempelnya lebih maju
-  dari jam dinding tetap dihitung, dan frame dihitung ulang tepat pada
-  pergantian hari WIB tanpa menunggu tulisan baru. Ini adalah kontrak _event time_, bukan clock
-  insert: timestamp kamera yang skew, timezone ganda, NTP jump, atau backfill
-  dapat menghasilkan `detected_at` di masa depan. Backend tidak menolak baris
-  tersebut karena itu akan memblokir replay/backfill; worker bertanggung jawab
-  mengirim event time yang benar.
+- Snapshot diperbarui pada penulisan terkait, saat timestamp deteksi yang
+  sudah tersimpan mulai memenuhi cutoff, dan saat hari WIB berganti. Dua
+  pemicu berbasis waktu itu tidak menunggu penulisan baru.
 - Keepalive dikirim sebagai komentar SSE setiap 15 detik saat idle. Recheck
   sesi Bearer berjalan di sesi DB pendek setiap 15 detik; kegagalan atau
   kedaluwarsa `exp` menutup stream. Respons menyetel
