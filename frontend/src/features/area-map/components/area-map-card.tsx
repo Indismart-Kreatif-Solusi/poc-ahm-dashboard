@@ -1,6 +1,6 @@
 "use client";
 
-import { Map as MapIcon } from "lucide-react";
+import { ChartScatter } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
 
@@ -213,7 +213,7 @@ export function AreaMapCard() {
   return (
     <DashboardCard
       title="Peta Area — Kepadatan"
-      icon={MapIcon}
+      icon={ChartScatter}
       meta={meta}
       action={<LiveSelect value={mode} onChange={setMode} />}
       className="h-full"

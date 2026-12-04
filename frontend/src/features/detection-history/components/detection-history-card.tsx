@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDownRight, ArrowUpRight, Download, Image as ImageIcon, Table as TableIcon } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Download, History, Image as ImageIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { DashboardCard } from "@/components/shared/dashboard-card";
@@ -232,7 +232,7 @@ export function DetectionHistoryCard() {
     <>
       <DashboardCard
         title="History Deteksi"
-        icon={TableIcon}
+        icon={History}
         description="(arus orang & pelanggaran safe zone)"
         action={exportButton}
         className="h-full"
