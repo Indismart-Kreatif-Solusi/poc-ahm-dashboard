@@ -167,10 +167,3 @@ def test_event_counts_unknown_zone_is_404(viewer_client):
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "NOT_FOUND"
-
-
-def test_viewer_gets_404_for_retired_analytics_route(viewer_client):
-    response = viewer_client.get("/api/v1/occupancy/summary")
-
-    assert response.status_code == 404
-    assert response.json()["error"]["code"] == "NOT_FOUND"

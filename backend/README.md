@@ -22,6 +22,9 @@ FastAPI + SQLModel + PostgreSQL + Alembic.
 | C4   | `DELETE` | `/api/v1/cameras/{camera_id}`         | `admin`                                      |
 | C6   | `GET`    | `/api/v1/cameras/event-counts`        | `admin`, `viewer`                            |
 | C6b  | `GET`    | `/api/v1/cameras/event-counts/stream` | `admin`, `viewer`                            |
+| O1   | `GET`    | `/api/v1/occupancy/summary`           | `admin`, `viewer`                            |
+| O2   | `GET`    | `/api/v1/occupancy/zones`             | `admin`, `viewer`                            |
+| O3   | `GET`    | `/api/v1/occupancy/timeseries`        | `admin`, `viewer`                            |
 | —    | `GET`    | `/health`                             | Publik                                       |
 
 ## Menjalankan backend secara lokal
@@ -139,11 +142,30 @@ Endpoint ini mengirim snapshot hitungan `today` yang sama dengan
 - Klien harus menyambung ulang dengan backoff eksponensial saat EOF. Server
   mengirim EOF pada shutdown, kehilangan listener, recheck gagal, expiry, dan
   klien disconnect. Tidak ada resumption/`Last-Event-ID`.
-- `cameras.is_online` dan `last_seen_at` adalah kontrak writer/status
-  eksternal. API create/update kamera tidak menebak status dan selalu membuat
-  kamera baru `is_online=false`; tanpa writer status, kartu C6 menampilkan
-  `null` untuk kamera tersebut. Backend tidak menyimpulkan status dari laju
-  deteksi.
+- Writer eksternal tetap berwenang atas `cameras.is_online` dan
+  `last_seen_at`. Kamera baru dimulai offline dan kamera nonaktif selalu
+  tampil offline. Backend tidak menebak status dari umur heartbeat atau
+  jumlah deteksi.
+
+### Okupansi (O1–O3)
+
+- Hitungan okupansi direset setiap pukul 00.00 WIB. Periode yang mencakup
+  waktu saat ini berhenti pada waktu request (batas akhir eksklusif).
+- Status berdasarkan persentase kapasitas: Aman di bawah 85%, Waspada
+  mulai 85%, dan Kritis mulai 90%.
+  Status zona memakai rasio sebelum pembulatan.
+- `peak: null` berarti tidak ada deteksi dalam cakupan periode maupun
+  hitungan awal dari deteksi sebelumnya. Jika hanya ada deteksi `OUT` dan
+  okupansi tetap nol, puncak bernilai `0`.
+- Persentase perubahan bernilai `null` jika pembanding tidak tersedia atau
+  nilainya nol. Tren 15 menit tidak membandingkan hari WIB yang berbeda.
+  Periode 7/30 hari dibandingkan sampai hari dan jam yang sama; periode
+  bulan berjalan tidak memiliki pembanding jika bulan sebelumnya terlalu pendek.
+- `custom` yang mulai setelah hari ini ditolak (`400 VALIDATION_ERROR` pada
+  `start_date`). Rentang yang sudah mulai dihitung sampai waktu request jika
+  belum berakhir. O3 memakai bucket per jam untuk maksimal dua tanggal WIB
+  inklusif, atau per hari untuk rentang yang lebih panjang, kecuali granularity
+  ditentukan secara eksplisit.
 
 ### Menambah fitur
 
