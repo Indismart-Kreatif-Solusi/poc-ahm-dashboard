@@ -289,6 +289,68 @@ def test_create_camera_validation_errors(admin_client, payload, field):
     assert error["details"][0]["field"] == field
 
 
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+@pytest.mark.parametrize("value", ["false", 1], ids=["string-false", "integer-one"])
+def test_camera_write_rejects_non_boolean_is_active(
+    admin_client, zone_factory, camera_factory, session, method, value
+):
+    zone = zone_factory()
+    path = "/api/v1/cameras"
+    if method == "PUT":
+        camera = camera_factory(zone, name="Kamera Lama", is_active=False)
+        path += f"/{camera.id}"
+    before = admin_client.get("/api/v1/cameras")
+    assert before.status_code == 200
+
+    response = admin_client.request(
+        method, path, json=CAMERA_PAYLOAD | {"zone_id": zone.id, "is_active": value}
+    )
+
+    assert response.status_code == 400
+    body = response.json()
+    assert body["success"] is False
+    assert body["error"]["code"] == "VALIDATION_ERROR"
+    assert [detail["field"] for detail in body["error"]["details"]] == ["is_active"]
+    session.expire_all()
+    after = admin_client.get("/api/v1/cameras")
+    assert after.status_code == 200
+    assert after.json() == before.json()
+
+
+@pytest.mark.parametrize(("method", "status_code"), [("POST", 201), ("PUT", 200)])
+@pytest.mark.parametrize(
+    ("active_field", "expected"),
+    [
+        pytest.param({"is_active": True}, True, id="true"),
+        pytest.param({"is_active": False}, False, id="false"),
+        pytest.param({}, True, id="omitted"),
+    ],
+)
+def test_camera_write_persists_boolean_or_default(
+    admin_client, zone_factory, camera_factory, session, method, status_code, active_field, expected
+):
+    zone = zone_factory()
+    path = "/api/v1/cameras"
+    original_id = None
+    if method == "PUT":
+        original_id = camera_factory(zone, is_active=not expected).id
+        path += f"/{original_id}"
+
+    response = admin_client.request(
+        method, path, json=CAMERA_PAYLOAD | {"zone_id": zone.id} | active_field
+    )
+
+    assert response.status_code == status_code
+    data = response.json()["data"]
+    assert data["is_active"] is expected
+    if method == "PUT":
+        assert data["id"] == original_id
+    session.expire_all()
+    listing = admin_client.get("/api/v1/cameras")
+    assert listing.status_code == 200
+    assert listing.json()["data"] == [data]
+
+
 @pytest.mark.parametrize("value", [True, False, "1", 1.5])
 def test_camera_rejects_non_integer_json_zone_id(admin_client, zone_factory, value):
     zone_factory(id=1)
