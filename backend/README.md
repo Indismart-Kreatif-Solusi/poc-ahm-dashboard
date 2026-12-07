@@ -167,7 +167,10 @@ sebagai SSE (`text/event-stream`).
 ### Okupansi (O1–O3)
 
 - Hitungan okupansi direset setiap pukul 00.00 WIB. Periode yang mencakup
-  waktu saat ini berhenti pada waktu request (batas akhir eksklusif).
+  waktu saat ini berhenti pada waktu request (batas akhir eksklusif untuk
+  deteksi). Tepat pukul 00.00 WIB, O3 menampilkan titik reset dengan okupansi,
+  masuk, dan keluar bernilai nol jika periode mencakup hari ini. Periode
+  yang sudah berakhir tidak mendapat titik tambahan.
 - Status berdasarkan persentase kapasitas: Aman di bawah 85%, Waspada
   mulai 85%, dan Kritis mulai 90%.
   Status zona memakai rasio sebelum pembulatan.
