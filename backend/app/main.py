@@ -29,10 +29,11 @@ from app.core.middleware import (
 )
 from app.core.request_logging import RequestLoggingMiddleware, redact_exception_details
 from app.database import engine
-from app.routes import auth, cameras, occupancy, zones
+from app.routes import auth, cameras, occupancy, violations, zones
 from app.services.camera_event_stream import CameraEventStream
 
 settings.validate_auth()
+_ = settings.violations_night_shift  # Parse once at API setup, before serving requests.
 
 logging.basicConfig(format="%(message)s")
 for logger in (
@@ -89,7 +90,7 @@ app.add_middleware(BufferedBodyLimitMiddleware, max_bytes=MAX_BODY_BYTES)
 app.add_middleware(AuthMiddleware)
 app.add_middleware(BodyLimitMiddleware, max_bytes=MAX_BODY_BYTES)
 
-for router in (auth.router, zones.router, cameras.router, occupancy.router):
+for router in (auth.router, zones.router, cameras.router, occupancy.router, violations.router):
     app.include_router(router, prefix="/api/v1")
 
 

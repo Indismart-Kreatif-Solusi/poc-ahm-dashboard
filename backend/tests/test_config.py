@@ -26,23 +26,44 @@ def _settings(**overrides) -> Settings:
     return Settings(_env_file=None, **{**BASE, **overrides})  # pyright: ignore[reportCallIssue]
 
 
-def test_api_import_does_not_require_bootstrap_credentials(tmp_path):
-    env = {key: str(value) for key, value in BASE.items()}
-    env["PYTHONPATH"] = str(BACKEND_DIR)
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            (
-                "from unittest.mock import patch\n"
-                "with patch('psycopg.connect', side_effect=AssertionError('API import connected to PostgreSQL')):\n"
-                "    from app.main import app"
-            ),
-        ],
-        cwd=tmp_path,
-        env=env,
-        check=True,
+def _run_app_python(cwd: Path, *args: str, **overrides: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, *args],
+        cwd=cwd,
+        env={
+            **{key: str(value) for key, value in BASE.items()},
+            "POSTGRES_HOST": "127.0.0.1",
+            "POSTGRES_PORT": "1",
+            "PYTHONPATH": str(BACKEND_DIR),
+            **overrides,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
     )
+
+
+@pytest.mark.parametrize(
+    "shift", [None, ("", ""), ("19:00", "07:00")], ids=["unset", "blank", "configured"]
+)
+def test_api_import_does_not_require_bootstrap_credentials(tmp_path, shift):
+    shift_env = (
+        dict(zip(("VIOLATIONS_NIGHT_SHIFT_START", "VIOLATIONS_NIGHT_SHIFT_END"), shift, strict=True))
+        if shift is not None
+        else {}
+    )
+    result = _run_app_python(
+        tmp_path,
+        "-c",
+        (
+            "from unittest.mock import patch\n"
+            "with patch('psycopg.connect', side_effect=AssertionError('API import connected to PostgreSQL')):\n"
+            "    from app.main import app"
+        ),
+        **shift_env,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize(
@@ -57,6 +78,59 @@ def test_api_import_does_not_require_bootstrap_credentials(tmp_path):
 def test_invalid_auth_settings(override):
     with pytest.raises(ValueError):
         _settings(**override).validate_auth()
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "invalid_field"),
+    [
+        ("19:00", "", "END"),
+        ("", "07:00", "START"),
+        ("7:00", "19:00", "START"),
+        ("19:00:00", "07:00", "START"),
+        ("19:00", "07:00+07:00", "END"),
+        ("24:00", "07:00", "START"),
+        ("19:00", "07:60", "END"),
+        ("19:00", "19:00", "START"),
+    ],
+)
+def test_api_import_rejects_invalid_night_shift(tmp_path, start, end, invalid_field):
+    result = _run_app_python(
+        tmp_path,
+        "-c",
+        "import app.config\nprint('shared settings loaded')\nimport app.main",
+        VIOLATIONS_NIGHT_SHIFT_START=start,
+        VIOLATIONS_NIGHT_SHIFT_END=end,
+    )
+    assert result.returncode != 0
+    assert result.stdout == "shared settings loaded\n", result.stderr
+    assert f"VIOLATIONS_NIGHT_SHIFT_{invalid_field}" in result.stderr
+
+
+@pytest.fixture(params=[("invalid", "07:00"), ("19:00", "")], ids=["malformed", "partial"])
+def invalid_night_shift_env(request):
+    start, end = request.param
+    return {
+        "VIOLATIONS_NIGHT_SHIFT_START": start,
+        "VIOLATIONS_NIGHT_SHIFT_END": end,
+    }
+
+
+def test_offline_alembic_ignores_invalid_night_shift(tmp_path, invalid_night_shift_env):
+    # Use the real Alembic configuration without loading the checkout's .env.
+    (tmp_path / "alembic").symlink_to(BACKEND_DIR / "alembic", target_is_directory=True)
+    result = _run_app_python(
+        tmp_path,
+        "-m", "alembic", "-c", str(BACKEND_DIR / "alembic.ini"), "upgrade", "head", "--sql",
+        **invalid_night_shift_env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "CREATE TABLE alembic_version" in result.stdout
+    assert result.stdout.rstrip().endswith("COMMIT;")
+
+
+def test_seed_import_ignores_invalid_night_shift(tmp_path, invalid_night_shift_env):
+    result = _run_app_python(tmp_path, "-c", "import app.seed", **invalid_night_shift_env)
+    assert result.returncode == 0, result.stderr
 
 
 def test_settings_loads_without_auth_secrets():

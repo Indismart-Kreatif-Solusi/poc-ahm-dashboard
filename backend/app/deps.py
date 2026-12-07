@@ -4,6 +4,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 from sqlmodel import col
 
@@ -16,6 +17,17 @@ from app.models import AuthSession, User
 DbSession = Annotated[Session, Depends(get_session)]
 
 bearer = HTTPBearer(auto_error=False)
+
+
+def use_repeatable_read(session: DbSession) -> None:
+    # Run before CurrentUser uses the same dependency. Never change isolation
+    # on a transaction that an injected session or connection already owns.
+    if session.in_transaction():
+        return
+    bind = session.get_bind()
+    if isinstance(bind, Connection) and bind.in_transaction():
+        return
+    session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
 
 
 def get_current_user(

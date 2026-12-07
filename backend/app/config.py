@@ -1,3 +1,7 @@
+from datetime import time
+from functools import cached_property
+from re import fullmatch
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
@@ -27,6 +31,32 @@ class Settings(BaseSettings):
     ADMIN_PASSWORD: str = ""
     VIEWER_USERNAME: str = ""
     VIEWER_PASSWORD: str = ""
+    VIOLATIONS_NIGHT_SHIFT_START: str | None = None
+    VIOLATIONS_NIGHT_SHIFT_END: str | None = None
+
+    @cached_property
+    def violations_night_shift(self) -> tuple[time, time] | None:
+        """Validasi jadwal saat startup API, bukan saat Alembic atau seed."""
+        start = self.VIOLATIONS_NIGHT_SHIFT_START
+        end = self.VIOLATIONS_NIGHT_SHIFT_END
+        if not start and not end:
+            return None
+        if not start or not end:
+            raise ValueError(
+                "VIOLATIONS_NIGHT_SHIFT_START dan VIOLATIONS_NIGHT_SHIFT_END "
+                "harus sama-sama diisi atau dikosongkan"
+            )
+        for name, value in (
+            ("VIOLATIONS_NIGHT_SHIFT_START", start),
+            ("VIOLATIONS_NIGHT_SHIFT_END", end),
+        ):
+            if not fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", value):
+                raise ValueError(f"{name} harus berformat HH:MM (WIB)")
+        if start == end:
+            raise ValueError(
+                "VIOLATIONS_NIGHT_SHIFT_START dan VIOLATIONS_NIGHT_SHIFT_END harus berbeda"
+            )
+        return time.fromisoformat(start), time.fromisoformat(end)
 
     @property
     def database_url(self) -> URL:
