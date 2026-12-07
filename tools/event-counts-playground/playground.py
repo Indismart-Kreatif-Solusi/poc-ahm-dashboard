@@ -195,5 +195,18 @@ async def stream(upstream: Annotated[httpx.Response, Depends(open_stream)]):
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="127.0.0.1", port=int(os.getenv("PLAYGROUND_PORT", "8088")),
-                proxy_headers=False, access_log=False, ws="none")
+    import asyncio
+    import sys
+
+    # Windows: uvicorn.run() memakai ProactorEventLoop, sedangkan psycopg async
+    # menolaknya, sehingga POST /api/detections selalu 503 "Penyimpanan gagal".
+    # Server.run() hanya membungkus serve() dengan asyncio.run(loop_factory=...),
+    # jadi di Windows kita panggil langsung dengan SelectorEventLoop.
+    server = uvicorn.Server(uvicorn.Config(
+        app, host="127.0.0.1", port=int(os.getenv("PLAYGROUND_PORT", "8088")),
+        proxy_headers=False, access_log=False, ws="none",
+    ))
+    if sys.platform == "win32":
+        asyncio.run(server.serve(), loop_factory=asyncio.SelectorEventLoop)
+    else:
+        server.run()
