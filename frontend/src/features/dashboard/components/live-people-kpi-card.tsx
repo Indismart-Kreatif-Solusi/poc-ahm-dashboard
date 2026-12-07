@@ -64,12 +64,18 @@ export function LivePeopleKpiCard() {
               <p className="text-2xl font-semibold text-brand-navy tabular-nums">
                 {formatNumber(data.current_count)}
               </p>
-              <TrendText
-                value={data.change_15m_pct}
-                className={`mt-1 ${data.change_15m_pct >= 0 ? "text-brand-teal" : "text-muted-foreground"}`}
-              >
-                {formatDecimal(Math.abs(data.change_15m_pct))}% ({TREND_WINDOW_MINUTES} mnt)
-              </TrendText>
+              {data.change_15m_pct === null ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Belum ada pembanding {TREND_WINDOW_MINUTES} mnt
+                </p>
+              ) : (
+                <TrendText
+                  value={data.change_15m_pct}
+                  className={`mt-1 ${data.change_15m_pct >= 0 ? "text-brand-teal" : "text-muted-foreground"}`}
+                >
+                  {formatDecimal(Math.abs(data.change_15m_pct))}% ({TREND_WINDOW_MINUTES} mnt)
+                </TrendText>
+              )}
             </div>
             {timeseries.data && timeseries.data.series.length > 0 && (
               // Batang lebih tinggi dari teks "Puncak hari ini" di bawahnya, sesuai Figma
@@ -81,7 +87,9 @@ export function LivePeopleKpiCard() {
           </div>
 
           <p className="text-xs text-muted-foreground">
-            Puncak hari ini {formatNumber(data.peak.count)} orang · {formatClock(data.peak.at)}
+            {data.peak
+              ? `Puncak hari ini ${formatNumber(data.peak.count)} orang · ${formatClock(data.peak.at)}`
+              : "Belum ada data puncak hari ini"}
           </p>
         </>
       )}

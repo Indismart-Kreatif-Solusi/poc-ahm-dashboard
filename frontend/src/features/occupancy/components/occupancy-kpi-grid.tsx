@@ -95,9 +95,13 @@ export function OccupancyKpiGrid({ params, period, onPeriodChange }: OccupancyKp
           {formatNumber(data.entries.count)}
         </p>
         {/* Orang masuk bertambah bukan hal buruk, jadi arah naik tetap hijau (Figma). */}
-        <TrendText value={data.entries.change_pct_vs_previous} className="text-status-safe">
-          {formatDecimal(Math.abs(data.entries.change_pct_vs_previous))}% vs periode sebelumnya
-        </TrendText>
+        {data.entries.change_pct_vs_previous === null ? (
+          <p className="text-xs text-muted-foreground">Belum ada pembanding periode sebelumnya</p>
+        ) : (
+          <TrendText value={data.entries.change_pct_vs_previous} className="text-status-safe">
+            {formatDecimal(Math.abs(data.entries.change_pct_vs_previous))}% vs periode sebelumnya
+          </TrendText>
+        )}
       </DashboardCard>
 
       <DashboardCard title="Keluar" action={periodSelect} fillHeight contentClassName="justify-end">
