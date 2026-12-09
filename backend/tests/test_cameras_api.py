@@ -550,3 +550,37 @@ def test_update_camera_in_inactive_zone_keeps_working(
     assert response.status_code == 200
     assert response.json()["data"]["name"] == "Nama Baru"
     assert response.json()["data"]["zone"]["id"] == zone.id
+
+
+@pytest.mark.parametrize("engine", [True], indirect=True, ids=["c_utf8"])
+@pytest.mark.parametrize(("method", "expected_status"), [("POST", 201), ("PUT", 200)])
+def test_camera_write_uses_database_name_equality(
+    admin_client, zone_factory, camera_factory, method, expected_status
+):
+    zone = zone_factory()
+    inactive = camera_factory(zone_factory(), name="Kamera Pintu", is_active=False)
+    payload = {**CAMERA_PAYLOAD, "zone_id": zone.id}
+    path = "/api/v1/cameras"
+    original = None
+    if method == "PUT":
+        original = camera_factory(zone, name="Kamera Lama")
+        path += f"/{original.id}"
+
+    conflict = admin_client.request(method, path, json={**payload, "name": "KAMERA PINTU"})
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "CONFLICT"
+
+    response = admin_client.request(method, path, json={**payload, "name": "  Kamera Pintu  "})
+    assert response.status_code == expected_status, response.json()
+    data = response.json()["data"]
+    assert data["name"] == "Kamera Pintu"
+    assert data["zone"]["id"] == zone.id
+    assert data["id"] != inactive.id
+    if original is not None:
+        assert (data["id"], data["code"]) == (original.id, original.code)
+
+    renamed = admin_client.put(
+        f"/api/v1/cameras/{data['id']}", json={**payload, "name": "KAMERA PINTU"}
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["data"] == {**data, "name": "KAMERA PINTU"}

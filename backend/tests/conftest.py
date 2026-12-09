@@ -127,10 +127,14 @@ def _validate_test_container(info: dict, values: dict[str, str]) -> None:
         raise RuntimeError("Test PostgreSQL credentials do not match the container")
 
 
-def _create_test_database(admin: Engine) -> URL:
+def _create_test_database(admin: Engine, *, locale: object) -> URL:
     name = f"run_{uuid.uuid4().hex}_test"
+    if locale is True:  # Existing C/UTF8 fixture variant.
+        locale_ddl = " ENCODING 'UTF8' LOCALE_PROVIDER libc LC_COLLATE 'C' LC_CTYPE 'C'"
+    else:
+        locale_ddl = ""
     with admin.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
-        connection.exec_driver_sql(f'CREATE DATABASE "{name}" TEMPLATE template0')
+        connection.exec_driver_sql(f'CREATE DATABASE "{name}" TEMPLATE template0{locale_ddl}')
     return admin.url.set(database=name)
 
 
@@ -159,7 +163,7 @@ if sys.argv[2] == "1":
 
 
 @pytest.fixture(scope="session")
-def engine(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Engine]:
+def engine(tmp_path_factory: pytest.TempPathFactory, request: pytest.FixtureRequest) -> Iterator[Engine]:
     values = _connection_values()
     container_id = os.environ.get("TEST_CONTAINER_ID", "")
     if not container_id or not os.environ.get("TEST_CONTAINER_TOKEN"):
@@ -190,7 +194,7 @@ def engine(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Engine]:
         )
         admin = create_engine(admin_url, poolclass=NullPool)
         try:
-            test_url = _create_test_database(admin)
+            test_url = _create_test_database(admin, locale=getattr(request, "param", False))
         finally:
             admin.dispose()
 

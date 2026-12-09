@@ -1,7 +1,8 @@
 import re
 
 from sqlalchemy import and_, func, not_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Mapped, Session
+from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import col
 
 from app.core.errors import AppError, register_constraint_messages
@@ -60,10 +61,15 @@ def list_zones(session: Session, zone_type: str | None = None) -> list[Zone]:
     return list(session.execute(stmt).scalars().all())
 
 
+def lower_equals(column: Mapped[str], value: str) -> ColumnElement[bool]:
+    """Match the master unique indexes using the database's default collation."""
+    return func.lower(column) == func.lower(value)
+
+
 def name_taken(
     session: Session, model, name: str, exclude_id: int | None = None
 ) -> bool:
-    stmt = select(model.id).where(func.lower(model.name) == name.strip().lower())
+    stmt = select(model.id).where(lower_equals(model.name, name.strip()))
     if exclude_id is not None:
         stmt = stmt.where(model.id != exclude_id)
     return session.execute(stmt).first() is not None
