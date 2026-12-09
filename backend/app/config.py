@@ -8,7 +8,7 @@ from sqlalchemy.engine import URL
 
 
 class Settings(BaseSettings):
-    """Semua pengaturan dibaca dari file .env (mirip process.env + dotenv di Express)."""
+    """Variabel environment diprioritaskan daripada nilai dari file .env."""
 
     model_config = SettingsConfigDict(
         env_file=".env", extra="ignore", hide_input_in_errors=True

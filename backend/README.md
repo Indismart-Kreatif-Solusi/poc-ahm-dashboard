@@ -2,245 +2,230 @@
 
 FastAPI + SQLModel + PostgreSQL + Alembic.
 
-## Status API
+## Menjalankan backend
 
-[OpenAPI](http://localhost:8000/openapi.json) sebagai rujukan kontrak.
+Lingkungan acuan: Python 3.13, uv 0.11.13, PostgreSQL 16.
 
-| Kode | Metode   | Path                                  | Akses                                        |
-| ---- | -------- | ------------------------------------- | -------------------------------------------- |
-| A1   | `POST`   | `/api/v1/auth/login`                  | Publik                                       |
-| A2   | `POST`   | `/api/v1/auth/refresh`                | Refresh token, tanpa bearer                  |
-| A3   | `POST`   | `/api/v1/auth/logout`                 | Bearer dan refresh token dari sesi yang sama |
-| A4   | `GET`    | `/api/v1/auth/me`                     | `admin`, `viewer`                            |
-| Z1   | `GET`    | `/api/v1/zones`                       | `admin`, `viewer`                            |
-| Z2   | `POST`   | `/api/v1/zones`                       | `admin`                                      |
-| Z3   | `PUT`    | `/api/v1/zones/{zone_id}`             | `admin`                                      |
-| Z4   | `DELETE` | `/api/v1/zones/{zone_id}`             | `admin`                                      |
-| C1   | `GET`    | `/api/v1/cameras`                     | `admin`, `viewer`                            |
-| C2   | `POST`   | `/api/v1/cameras`                     | `admin`                                      |
-| C3   | `PUT`    | `/api/v1/cameras/{camera_id}`         | `admin`                                      |
-| C4   | `DELETE` | `/api/v1/cameras/{camera_id}`         | `admin`                                      |
-| C6   | `GET`    | `/api/v1/cameras/event-counts`        | `admin`, `viewer`                            |
-| C6b  | `GET`    | `/api/v1/cameras/event-counts/stream` | `admin`, `viewer`                            |
-| O1   | `GET`    | `/api/v1/occupancy/summary`           | `admin`, `viewer`                            |
-| O2   | `GET`    | `/api/v1/occupancy/zones`             | `admin`, `viewer`                            |
-| O3   | `GET`    | `/api/v1/occupancy/timeseries`        | `admin`, `viewer`                            |
-| V1   | `GET`    | `/api/v1/violations/summary`         | `admin`, `viewer`                            |
-| V2   | `GET`    | `/api/v1/violations/timeseries`      | `admin`, `viewer`                            |
-| V3   | `GET`    | `/api/v1/violations/breakdown`       | `admin`, `viewer`                            |
-| —    | `GET`    | `/health`                             | Publik                                       |
+### Docker Compose
 
-## Menjalankan backend secara lokal
+Dari root repo, salin [`.env.example`](../.env.example) ke `.env`. Atur
+`POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, dan `JWT_SECRET`.
+Pastikan volume `ahm_dashboard_pgdata` baru atau sudah diverifikasi untuk
+konfigurasi ini; mengganti nama proyek Compose saja tidak mengisolasi volume.
 
-Lingkungan acuan proyek: **Python 3.13**,
-**uv 0.11.13**, dan **PostgreSQL 16**.
+```bash
+docker compose up -d --build db backend
+```
 
-### Konfigurasi lokal
+Backend menjalankan `alembic upgrade head`, tanpa seed.
+Jika perlu seed pada database baru, isi kredensial seed sebelum `up`,
+lalu jalankan `docker compose exec -T backend python -m app.seed`.
 
-Salin [`.env.example`](.env.example) ke `.env`, lalu sesuaikan nilainya:
+Di jaringan Compose, backend memakai `db:5432`. Port host mengikuti
+`POSTGRES_PORT` (default `5432`) dan `BACKEND_PORT` (default `8000`).
 
-| Variabel                                                             | Keterangan                                                                                                                                                                   |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_HOST` | Nilai koneksi mentah, bukan `DATABASE_URL`. Kata sandi database wajib tidak kosong.                                                                                          |
-| `POSTGRES_PORT`                                                      | Gunakan port server lokal. Template memakai `5433`; port standar PostgreSQL adalah `5432`.                                                                                   |
-| `FRONTEND_HOST`                                                      | Origin frontend yang diizinkan CORS, termasuk skema dan port. Untuk Next.js pada port standar, gunakan `http://localhost:3000`, bukan `http://localhost:5173` dari template. |
-| `JWT_SECRET`                                                         | Rahasia acak minimal 32 karakter, wajib untuk menjalankan API.                                                                                                               |
-| `JWT_ALGORITHM`                                                      | Default `HS256`; pilihan lain `HS384` dan `HS512`.                                                                                                                           |
-| `ACCESS_TOKEN_EXPIRE_SECONDS`                                        | Masa berlaku access token dalam detik; default `3600`.                                                                                                                       |
-| `ADMIN_USERNAME`, `VIEWER_USERNAME`                                  | Username seed. Keduanya harus berbeda setelah spasi tepi dan kapitalisasi diabaikan.                                                                                         |
-| `ADMIN_PASSWORD`, `VIEWER_PASSWORD`                                  | Wajib untuk seed, bukan untuk menjalankan API. Tidak boleh kosong atau hanya spasi, maksimal 200 karakter, dan tidak boleh berakhir dengan NUL.                              |
+### Host dengan uv
 
-### Instalasi dan startup
+Dari `backend/`, salin [`.env.example`](.env.example) ke `.env` dan atur
+`POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_HOST`,
+dan `POSTGRES_PORT` sesuai server PostgreSQL yang sudah berjalan. Template
+host memakai `5433`; bila memakai database dari Compose root, gunakan port
+host yang dipublikasikan, bukan hostname `db`.
 
-1. **Instal dependensi.**
+Setelah konfigurasi diisi, jalankan ini **hanya untuk database baru**:
 
-   ```bash
-   uv sync --locked --python 3.13
-   ```
+```bash
+uv sync --locked --python 3.13
+uv run --locked --no-sync alembic upgrade head
+uv run --locked --no-sync python -m app.seed
+uv run --locked --no-sync uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload --no-access-log --ws none
+```
 
-2. **Khusus database baru yang dipastikan kosong**, terapkan migrasi dan seed
-   data awal (floor, zona, kamera, akun admin, dan viewer). Lewati kedua
-   perintah ini untuk database yang sudah ada.
+Seed opsional: menambahkan lantai, zona, kamera, admin, dan viewer; tidak
+merotasi kredensial atau mengubah peran/status akun yang sudah ada.
 
-   ```bash
-   uv run --locked --no-sync alembic upgrade head && \
-   uv run --locked --no-sync python -m app.seed
-   ```
+### Konfigurasi API dan seed
 
-   Perubahan konfigurasi seed tidak merotasi kredensial atau mengubah peran
-   dan status akun yang sudah ada.
-
-3. **Jalankan server.**
-
-   ```bash
-   uv run --locked --no-sync uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload --no-access-log --log-level info --ws none
-   ```
-
-   Base URL lokal: `http://localhost:8000`.
+| Variabel                                                     | Ketentuan                                                                                                                            |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `JWT_SECRET`                                                 | Wajib untuk API; rahasia acak minimal 32 karakter, misalnya hasil `openssl rand -hex 32`.                                            |
+| `JWT_ALGORITHM`, `ACCESS_TOKEN_EXPIRE_SECONDS`               | `HS256` (default), `HS384`, atau `HS512`; umur access token berupa detik positif (default `3600`), dibatasi sisa umur sesi.          |
+| `FRONTEND_HOST`                                              | Origin yang diizinkan CORS, termasuk skema dan port. Default Compose `http://localhost:3000`; template host `http://localhost:5173`. |
+| `ADMIN_USERNAME`, `VIEWER_USERNAME`                          | Wajib untuk seed; maksimal 50 karakter setelah whitespace tepi dibuang, tanpa NUL, dan harus berbeda setelah pelipatan huruf ASCII.  |
+| `ADMIN_PASSWORD`, `VIEWER_PASSWORD`                          | Wajib untuk seed; tidak boleh kosong, hanya whitespace, lebih dari 200 karakter, atau berakhir dengan NUL.                           |
+| `PREDICTIONS_BAND_PCT`                                       | Pita tampilan P2, bukan interval statistik. Bilangan bulat `0..100`, default `8`.                                                    |
+| `VIOLATIONS_NIGHT_SHIFT_START`, `VIOLATIONS_NIGHT_SHIFT_END` | Dua jam WIB `HH:MM` yang berbeda, atau kosongkan keduanya untuk menonaktifkan penanda. Jadwal boleh melintasi tengah malam.          |
 
 ## Pengujian
 
-Contoh uji unit yang tidak memerlukan PostgreSQL:
+Dari `backend/` setelah `uv sync --locked --python 3.13`:
 
 ```bash
+# Unit, tanpa PostgreSQL
 uv run --locked --no-sync pytest -q tests/test_core.py
-```
 
-### Pengujian integrasi PostgreSQL
-
-Jalankan dari `backend/`.
-
-```bash
-uv run --locked --no-sync python scripts/test_integration.py
+# Integrasi terfokus; runner membuat database Compose sementara
 uv run --locked --no-sync python scripts/test_integration.py -q tests/test_auth_api.py::test_login_and_me
 ```
 
-## Catatan operasional
+Hapus argumen setelah `scripts/test_integration.py` untuk seluruh suite.
+
+## Status API
+
+[OpenAPI lokal](http://localhost:8000/openapi.json) adalah daftar rute dan
+parameter yang tersedia.
+
+| Kode                | Rute di bawah `/api/v1`                                                 | Akses                                                                       |
+| ------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| A1–A2               | `POST /auth/login`, `POST /auth/refresh`                                | Tanpa bearer; refresh memerlukan refresh token                              |
+| A3–A4               | `POST /auth/logout`, `GET /auth/me`                                     | `admin`, `viewer`; logout juga memerlukan refresh token dari sesi yang sama |
+| Z1, C1              | `GET /zones`, `GET /cameras`                                            | `admin`, `viewer`                                                           |
+| Z2–Z4, C2–C4        | `POST /zones`, `POST /cameras`; `PUT` atau `DELETE` pada rute dengan ID | `admin`                                                                     |
+| C6, C6b             | `GET /cameras/event-counts`, `GET /cameras/event-counts/stream`         | `admin`, `viewer`                                                           |
+| O1–O3, V1–V3, P1–P3 | `GET` untuk okupansi, pelanggaran, dan prediksi                         | `admin`, `viewer`                                                           |
+
+`GET /health` di luar `/api/v1` dan tidak memerlukan autentikasi.
 
 ### Sesi dan batas permintaan
 
-- `POST /api/v1/auth/refresh` menerima `{"refresh_token": "..."}` tanpa
-  access token. Respons `data` berisi `access_token`, `refresh_token` baru,
-  `token_type: "Bearer"`, dan `expires_in` (detik). Ganti pasangan token
-  tersimpan sebelum refresh berikutnya; token lama dicabut tanpa _grace period_.
-  Permintaan yang sudah berjalan tidak dibatalkan.
-- Logout mencabut sesi bearer yang digunakan. Refresh token lama yang
-  bertanda tangan valid, termasuk yang kedaluwarsa, hanya dapat dipakai
-  bersama bearer valid dari sesi yang sama.
-- Sesi dan refresh token berakhir maksimal 8 jam sejak login awal. Cutover
-  autentikasi mengharuskan login ulang. Pertahankan metadata sesi aktif;
-  pembersihan metadata sesi yang berakhir belum dijadwalkan.
-- Login dibatasi per proses dalam jendela berjalan 60 detik: 10 percobaan per
-  pasangan IP dan username, serta 30 per IP (`423 ACCOUNT_LOCKED`). Batas
-  reset saat restart. Image backend memakai satu worker; gunakan limiter
-  bersama sebelum menambah proses atau replika. Body dibatasi 64 KiB.
-- Kata sandi login yang berakhir dengan NUL ditolak (`400 VALIDATION_ERROR`).
+- **A2:** kirim `{"refresh_token":"..."}` tanpa bearer. `data` berisi
+  `access_token`, `refresh_token` baru, `token_type: "Bearer"`, dan
+  `expires_in` (detik). Jangan jalankan refresh paralel; simpan kedua token
+  baru sekaligus. Refresh token lama langsung ditolak; mencoba memakainya
+  lagi sebelum kedaluwarsa mencabut sesi. Refresh normal tidak mencabut
+  access token sebelumnya. Sesi dan refresh token berakhir paling lambat
+  8 jam sejak login. Request yang sudah lolos autentikasi tidak dibatalkan.
+- **A3:** logout mencabut sesi dan mengembalikan `204`. Kirim bearer valid
+  dan refresh token yang tercatat untuk sesi yang sama; refresh token boleh
+  sudah dirotasi atau kedaluwarsa.
+- **Login dan seed:** whitespace tepi username input dibuang, hanya huruf
+  ASCII `A`–`Z` disamakan dengan `a`–`z`, dan ejaan tersimpan tidak diubah.
+  Kata sandi tidak dipangkas; NUL di akhir kata sandi login ditolak dengan `400`.
+- **Batas login:** per proses, 10 percobaan gagal atau berjalan per pasangan
+  IP/username dan 30 per IP dalam 60 detik (`423 ACCOUNT_LOCKED`). Login
+  sukses tidak menghabiskan kuota dan mereset kegagalan pasangan sebelumnya.
+  Entri baru saat kapasitas penuh mendapat `503`; restart mengosongkan
+  penghitung. Gunakan limiter bersama sebelum menambah worker atau replika.
+- **Body:** maksimal 64 KiB (`413 PAYLOAD_TOO_LARGE`), termasuk preflight
+  CORS. Jika belum lengkap setelah 5 detik pembacaan oleh aplikasi,
+  `408 REQUEST_TIMEOUT` menutup koneksi HTTP/1.x. Ini bukan tenggat proxy
+  atau durasi respons SSE.
 
-### Kode kamera (C2/C3)
+## Perilaku monitoring
 
-Backend mengalokasikan `code` saat kamera dibuat, terlepas dari prefix
-`name`. Kode yang sudah ada tidak berubah saat nama kamera diedit.
+### Kamera dan log deteksi
 
-### Log Deteksi C6 (`GET /api/v1/cameras/event-counts`)
+- **C1:** filter memengaruhi daftar, bukan `meta.total`, `meta.online`,
+  dan `meta.offline` yang tetap menghitung semua kamera.
+- **C2/C3:** backend menetapkan `code` saat create dan mempertahankannya
+  saat edit. Kamera baru offline. Status online memerlukan `is_active`
+  dan `is_online`; backend tidak menebak status dari usia heartbeat.
+  Writer status mengelola `is_online` dan `last_seen_at`.
+- **ID:** filter zona C1/C6/C6b, C3/C4 `camera_id`, serta Z3/Z4 `zone_id`
+  menerima `1..2_147_483_647`. ID tidak valid mendapat `400`; resource yang
+  tidak ditemukan mendapat `404`. Filter zona C1/C6/C6b juga menolak zona
+  nonaktif dengan `404`. Pada **body C2/C3**, zona tujuan yang tidak ada
+  atau nonaktif mendapat `400`; C3 boleh mempertahankan zona nonaktifnya.
+  Penghapusan kamera atau zona yang masih dirujuk mendapat `409`.
+- **C6:** `event_count` menghitung baris, bukan kejadian unik. Kamera offline
+  tetap mendapat angka (`0` bila tidak ada deteksi), bukan `null` seperti
+  contoh publik. Tanpa filter, hitung per kamera dan tampilkan zona saat ini.
+  Dengan `zone_id`, gunakan zona yang tercatat pada deteksi; sertakan kamera
+  yang kini di zona itu atau punya deteksi yang cocok di sana.
 
-- `event_count` selalu angka: jumlah baris deteksi yang tersimpan dalam
-  periode, bukan jumlah kejadian unik. Kamera offline tetap menampilkan
-  hitungan.
-- Filter `zone_id` menghitung berdasarkan zona yang tercatat pada deteksi.
-  Baris menunjukkan zona yang dipilih dan mencakup kamera yang sekarang di
-  zona itu atau punya deteksi yang cocok di sana. Tanpa filter, satu baris
-  per kamera menjumlahkan semua zonanya dan menunjukkan lokasi sekarang.
-- Batas periode mengikuti kalender WIB dengan akhir eksklusif. Periode
-  yang mencakup sekarang berhenti pada waktu request. Baris dengan
-  `detected_at` pada atau sesudah batas akhir tidak ikut dihitung.
+### Stream C6
 
-### Stream C6 (`GET /api/v1/cameras/event-counts/stream`)
+- Hanya menerima `zone_id` opsional. Kirim bearer lewat header menggunakan
+  `fetch` dengan pembaca stream; `EventSource` bawaan browser tidak bisa
+  menyetel `Authorization`. Jangan taruh token di URL.
+- `200 text/event-stream` dengan `Cache-Control: no-store, no-transform`
+  dan `X-Accel-Buffering: no`. Event `camera.event_counts.snapshot` membawa
+  JSON yang sama dengan GET C6 `period=today`, tanpa `meta`. Ganti seluruh
+  daftar pada setiap snapshot, termasuk `data: []`.
+- Commit terkait, deteksi yang mulai masuk rentang hitung, dan pergantian
+  hari WIB memicu hitung ulang. [Writer deteksi](scripts/grant_detection_writer.sql)
+  cukup insert dan commit; trigger menangani `NOTIFY`.
+- Sebelum `200`, kegagalan berupa JSON; `429` untuk batas 4 stream per
+  pengguna per proses dan `503` bila kapasitas proses (32 stream), listener,
+  atau snapshot pertama tidak tersedia. Setelah `200`, keepalive dan cek sesi
+  dijadwalkan tiap 15 detik; kedaluwarsa token atau cek sesi gagal menutup stream.
+  Sambung ulang dengan backoff dan token valid saat EOF atau koneksi putus.
+  Tidak ada event penutup, replay, atau `Last-Event-ID`.
 
-Stream mengirim snapshot `today` dengan kontrak yang sama seperti GET,
-sebagai SSE (`text/event-stream`).
+### Periode analitik
 
-- Frame memakai `event: camera.event_counts.snapshot`; baris `data:` berisi
-  envelope `ok(data)` yang identik dengan GET, tanpa `meta`. Setelah header
-  200, stream hanya ditutup lewat EOF tanpa frame penutup khusus.
-- Snapshot diperbarui pada penulisan terkait, saat timestamp deteksi yang
-  sudah tersimpan mulai memenuhi cutoff, dan saat hari WIB berganti. Dua
-  pemicu berbasis waktu itu tidak menunggu penulisan baru.
-- Keepalive dikirim sebagai komentar SSE setiap 15 detik saat idle. Recheck
-  sesi Bearer berjalan di sesi DB pendek setiap 15 detik; kegagalan atau
-  kedaluwarsa `exp` menutup stream. Respons menyetel
-  `Cache-Control: no-store, no-transform` dan `X-Accel-Buffering: no`.
-- `zone_id` menerima `1..2_147_483_647` dan harus menunjuk zona aktif; zona
-  yang tidak ada menghasilkan `404 NOT_FOUND` pada GET maupun stream.
-  Parameter periode/tanggal ditolak pada stream (`400 VALIDATION_ERROR`).
-- **Browser `EventSource` tidak dapat mengirim `Authorization`.** Gunakan
-  `fetch` dengan `ReadableStream`/reader dan header Bearer. Jangan pernah
-  menaruh access token di URL atau query string: token di URL tercatat di log
-  proxy, riwayat, dan `Referer`.
-- Klien harus menyambung ulang dengan backoff eksponensial saat EOF. Server
-  mengirim EOF pada shutdown, kehilangan listener, recheck gagal, expiry, dan
-  klien disconnect. Tidak ada resumption/`Last-Event-ID`.
-- Writer eksternal tetap berwenang atas `cameras.is_online` dan
-  `last_seen_at`. Kamera baru dimulai offline dan kamera nonaktif selalu
-  tampil offline. Backend tidak menebak status dari umur heartbeat atau
-  jumlah deteksi.
+C6, O1–O3, dan V1–V3 memakai kalender WIB dan batas akhir eksklusif.
+Periode yang belum berakhir dipotong pada waktu request. `custom` memerlukan
+`start_date` dan `end_date` (`YYYY-MM-DD`), maksimum 90 tanggal inklusif;
+awal di masa depan ditolak. `live` memakai rentang `today` pada C6 dan O1–O3,
+tetapi tidak tersedia pada V1–V3.
 
-### Okupansi (O1–O3)
+O3 dan V2 menerima `15m`, `hour`, atau `day`. Default `hour` untuk `today`,
+`yesterday`, dan `custom` hingga dua tanggal; lainnya `day`, kecuali O3
+`live` memakai `15m`. Perbandingan `today` memakai kemarin hingga jam yang
+sama. Periode 7/30 hari digeser 7/30 hari; bulan berjalan tidak memiliki
+pembanding jika bulan sebelumnya terlalu pendek. Tren `null` jika pembanding
+nol atau tidak tersedia.
 
-- Hitungan okupansi direset setiap pukul 00.00 WIB. Periode yang mencakup
-  waktu saat ini berhenti pada waktu request (batas akhir eksklusif untuk
-  deteksi). Tepat pukul 00.00 WIB, O3 menampilkan titik reset dengan okupansi,
-  masuk, dan keluar bernilai nol jika periode mencakup hari ini. Periode
-  yang sudah berakhir tidak mendapat titik tambahan.
-- Status berdasarkan persentase kapasitas: Aman di bawah 85%, Waspada
-  mulai 85%, dan Kritis mulai 90%.
-  Status zona memakai rasio sebelum pembulatan.
-- `peak: null` berarti tidak ada deteksi dalam cakupan periode maupun
-  hitungan awal dari deteksi sebelumnya. Jika hanya ada deteksi `OUT` dan
-  okupansi tetap nol, puncak bernilai `0`.
-- Persentase perubahan bernilai `null` jika pembanding tidak tersedia atau
-  nilainya nol. Tren 15 menit tidak membandingkan hari WIB yang berbeda.
-  Periode 7/30 hari dibandingkan sampai hari dan jam yang sama; periode
-  bulan berjalan tidak memiliki pembanding jika bulan sebelumnya terlalu pendek.
-- `custom` yang mulai setelah hari ini ditolak (`400 VALIDATION_ERROR` pada
-  `start_date`). Rentang yang sudah mulai dihitung sampai waktu request jika
-  belum berakhir. O3 memakai bucket per jam untuk maksimal dua tanggal WIB
-  inklusif, atau per hari untuk rentang yang lebih panjang, kecuali granularity
-  ditentukan secara eksplisit.
+O1/O2 mempertahankan offset Jakarta dan pecahan detik pada cutoff dan
+puncak bila ada. O3, V2, dan P1–P3 memakai UTC jika offset historis Jakarta
+mengandung detik, tanpa menggeser instan.
 
-### Pelanggaran (V1–V3)
+### Okupansi
 
-- `period` menerima `today` (default), `yesterday`, `last_7_days`,
-  `last_30_days`, `this_month`, `last_month`, atau `custom`. Untuk `custom`,
-  kirim `start_date` dan `end_date` (`YYYY-MM-DD`), maksimal 90 tanggal WIB
-  inklusif. Hitungan memakai `detected_at` sesuai kalender WIB; batas akhir
-  eksklusif dan tidak melewati waktu request.
-- Satu pelanggaran adalah satu baris deteksi, bukan satu orang atau insiden
-  unik. `restricted_zone` (Masuk zona terlarang) dan `safety_line` (Lewat
-  batas aman) tetap ditampilkan ketika hitungannya nol. Filter `zone_id`
-  memakai zona pada deteksi, bukan lokasi kamera saat ini. Riwayat tetap
-  dihitung jika zona atau kamera nonaktif maupun jika kamera offline. Zona
-  nonaktif yang masih ada bisa dipilih.
-- **V1:** Ringkasan mencakup total, subjenis, perubahan terhadap periode
-  pembanding, zona dan kamera dengan pelanggaran terbanyak, serta rasio per
-  1.000 entri. `top_camera.zone_name` adalah lokasi kamera saat ini tanpa
-  filter, atau nama zona yang dipilih saat memakai `zone_id`; label ini
-  tidak mengubah atribusi kejadian. Perubahan bernilai `null` bila pembanding
-  tidak tersedia atau bernilai nol, rasio bernilai `null` bila entri nol,
-  dan `top_zone` serta `top_camera` bernilai `null` bila tidak ada pelanggaran.
-- **V2:** `granularity` menerima `15m`, `hour`, atau `day`. Defaultnya `hour`
-  untuk `today`, `yesterday`, dan `custom` hingga dua tanggal; lainnya `day`.
-  Bucket kosong dihitung nol; bila periode belum berlangsung (mis. `today`
-  tepat 00.00 WIB), `series` kosong. `include_entries=true` menambahkan
-  hitungan baris `people_flow` dengan arah `IN` (termasuk nol) per bucket,
-  bukan `IN` dikurangi `OUT`. Field `entries` tidak dikirim secara default.
-  `last_24h_total` dihitung dari 24 jam sebelum waktu request, terlepas dari
-  periode yang dipilih. `peak` memilih bucket terawal jika seri, atau
-  `null` jika tidak ada pelanggaran. `top_zones` memuat hingga tiga zona
-  dalam periode, diurutkan berdasarkan hitungan terbanyak lalu ID terkecil.
-  Bucket memakai acuan tetap UTC+07:00. Untuk data sebelum 1964, offset
-  historis `Asia/Jakarta` dapat membuat batas bucket tidak sejajar dengan
-  tengah malam setempat.
-  Isi `VIOLATIONS_NIGHT_SHIFT_START` dan `VIOLATIONS_NIGHT_SHIFT_END`
-  dengan jam WIB (`HH:MM`) untuk menandai `shift: "shift_night"` pada
-  bucket `15m` dan `hour`, termasuk bucket kosong. Penanda mengikuti jam
-  mulai bucket: batas mulai inklusif, batas akhir eksklusif; jadwal boleh
-  melintasi tengah malam. Bucket harian atau di luar jadwal tetap `shift: null`.
-  Kosongkan keduanya untuk menonaktifkan penanda. Jam yang sama, format
-  tidak valid, atau hanya satu jam terisi ditolak saat startup API, tetapi
-  tidak menghambat Alembic atau seed. Untuk Compose produksi, isi variabel
-  di `.env` pada root deployment (bukan `backend/.env`). CI/CD membuat file
-  ini dari secret `PROD_ENV` untuk produksi atau `STAGING_ENV` untuk staging.
-  Jalankan ulang backend setelah mengubah jadwal (buat ulang container jika
-  memakai `env_file` Compose). Semua grafik, termasuk laporan historis,
-  memakai jadwal terbaru; jam shift tidak mengubah hitungan atau ringkasan.
-- **V3:** `group_by=type|zone|camera` wajib. Persentase memakai total periode
-  dan filter yang sama; pengelompokan zona dan kamera hanya memuat grup yang
-  punya pelanggaran, tanpa batas jumlah grup.
+- O1/O2 `current_count` selalu menghitung sejak tengah malam WIB **hari ini**:
+  jumlahkan `max(IN − OUT, 0)` per zona aktif. Periode terpilih menentukan
+  arus dan puncak, bukan `current_count`. Filter `zone_id` membatasi cakupan
+  ke zona aktif, termasuk `meta` O2. O1 `live` tidak punya tren entri terhadap
+  periode sebelumnya; tren 15 menit tidak menyeberangi hari WIB.
+- Status dari rasio sebelum pembulatan: `safe` di bawah 85%, `warning`
+  dari 85% sampai di bawah 90%, `critical` mulai 90%. Tidak ada arus atau
+  saldo awal dalam periode berarti `peak: null`; puncak terukur bisa `0`.
+- O3 menunjukkan saldo **akhir bucket** atau cutoff jika bucket belum
+  selesai. Tepat tengah malam WIB, periode yang mencakup hari ini mendapat
+  titik reset nol; periode yang sudah tutup tidak mendapat titik tambahan.
 
-### Menambah fitur
+### Pelanggaran
 
-Tempatkan model di `app/models/` dan ekspor dari `app/models/__init__.py`.
-Letakkan skema request di `app/schemas/` dan logika data di `app/services/`.
-Gunakan `app/routes/zones.py` sebagai contoh router. Daftarkan router di
-`app/main.py` dengan prefix `/api/v1` dan pasang dependency `CurrentUser`
-atau `AdminUser` sesuai hak akses. Buat migrasi baru jika skema berubah.
+- Hitungan berbasis baris, memakai zona yang tercatat pada deteksi meski
+  kamera pindah, offline, atau zona/kamera nonaktif. Rekap per jenis selalu
+  memuat `restricted_zone` dan `safety_line`, termasuk hitungan nol.
+- **V1:** `rate_per_1000_entries` memakai jumlah baris `IN`; hanya `value`
+  yang `null` saat entri nol. `top_zone` dan `top_camera` null bila tidak ada
+  pelanggaran. Untuk `top_camera.zone_name`, tampilkan zona saat ini tanpa
+  filter atau zona pilihan dengan filter, bukan atribusi ulang kejadian.
+- **V2:** bucket kosong berisi nol, tetapi `series: []` bila window belum
+  berjalan. `include_entries=true` menambah jumlah `IN`, bukan saldo.
+  `last_24h_total` mengabaikan pilihan periode, tetapi tetap memakai
+  `zone_id`. Puncak memilih bucket terawal jika seri dan `null` bila kosong;
+  `top_zones` menampilkan maksimal tiga. Grid bucket tetap UTC+07:00.
+  Jadwal shift menandai `shift_night` berdasarkan awal bucket `15m`/`hour`
+  (`[mulai, selesai)`), termasuk bucket kosong dan historis. Selain itu
+  `shift: null`, bukan penanda shift siang.
+- **V3:** `group_by` wajib: `type`, `zone`, atau `camera`. Persentase memakai
+  total yang difilter; grup zona/kamera tanpa pelanggaran tidak dikirim.
+
+### Prediksi
+
+- `date` memakai `YYYY-MM-DD`, default hari ini WIB; tanggal mendatang
+  ditolak. P1/P2 menerima `zone_id` untuk zona aktif; P3 selalu mencakup
+  semua zona aktif.
+- Forecast dihitung saat dibaca dari histori sebelum tanggal target; data
+  terlambat bisa merevisi hasil lampau. P1 mengambil puncak dari jumlah
+  semua zona pada jam yang sama, bukan jumlah puncak per zona.
+- Jika cakupan kosong atau tidak lengkap, puncak total P1 dan prediksi/pita
+  P2 bernilai `null`. Periksa `zones_over_threshold.forecasted_zones` untuk
+  cakupan sampel. P3 tetap memuat semua zona aktif; tanpa forecast, puncak,
+  utilisasi prediksi, dan statusnya `null`, bukan `safe`.
+- **P2** hanya menerima `granularity=hour`, bukan `30m`; `actual` adalah
+  saldo tepat sebelum **awal jam** dan `null` untuk jam mendatang.
+  `now` berisi aktual hingga cutoff request untuk hari ini, atau `null`
+  untuk tanggal lampau. **P3** untuk tanggal lampau memakai saldo tepat
+  sebelum tengah malam berikutnya. Deteksi tepat pada cutoff tidak ikut.
+
+## Menambah fitur
+
+Gunakan [router zona](app/routes/zones.py) sebagai pola untuk registrasi
+`/api/v1`, skema request, dan dependency `CurrentUser`/`AdminUser`.
+Ekspor model dari `app/models/__init__.py` dan tambahkan migrasi bila skema
+database berubah.
