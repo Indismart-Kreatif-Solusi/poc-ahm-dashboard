@@ -58,10 +58,36 @@ def test_api_import_does_not_require_bootstrap_credentials(tmp_path, shift):
         "-c",
         (
             "from unittest.mock import patch\n"
-            "with patch('psycopg.connect', side_effect=AssertionError('API import connected to PostgreSQL')):\n"
-            "    from app.main import app"
+            "from fastapi.testclient import TestClient\n"
+            "blocked = AssertionError('API startup connected to PostgreSQL')\n"
+            "with patch('psycopg.connect', side_effect=blocked), "
+            "patch('psycopg.AsyncConnection.connect', side_effect=blocked):\n"
+            "    from app.main import app\n"
+            "    with TestClient(app):\n"
+            "        pass\n"
         ),
         **shift_env,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_runtime_engine_caps_driver_connect(tmp_path):
+    result = _run_app_python(
+        tmp_path,
+        "-c",
+        """
+from unittest.mock import patch
+
+from app.database import engine
+
+with patch("psycopg.connect", side_effect=RuntimeError("synthetic driver")) as connect:
+    try:
+        engine.connect()
+    except RuntimeError as exc:
+        assert str(exc) == "synthetic driver"
+    connect.assert_called_once()
+    assert connect.call_args.kwargs["connect_timeout"] == 3
+""",
     )
     assert result.returncode == 0, result.stderr
 
@@ -385,16 +411,20 @@ import sys
 from unittest.mock import patch
 
 import pytest
+from fastapi.testclient import TestClient
 
 if exit_code := pytest.main(["-q", sys.argv[1]]):
     sys.exit(exit_code)
 
 from app import database, main, seed
 
-with patch("psycopg.connect", side_effect=AssertionError("DB connection after fixture teardown")):
+blocked = AssertionError("DB connection after fixture teardown")
+with patch("psycopg.connect", side_effect=blocked), patch("psycopg.AsyncConnection.connect", side_effect=blocked):
     for engine in (database.engine, main.engine, seed.engine):
         with pytest.raises(RuntimeError, match="disposable"):
             engine.connect()
+    with TestClient(main.app) as client, pytest.raises(RuntimeError, match="disposable"):
+        client.get("/health")
 """
         result = subprocess.run(
             [
@@ -423,8 +453,9 @@ with patch("psycopg.connect", side_effect=AssertionError("DB connection after fi
     not os.environ.get("TEST_ISOLATION_PROBE"),
     reason="run only in the isolated fixture subprocess",
 )
-def test_isolation_probe(engine, session):
+def test_isolation_probe(engine, session, monkeypatch):
     from fastapi.testclient import TestClient
+    from psycopg import AsyncConnection
     from sqlalchemy import text
 
     from app import database, main, seed
@@ -452,5 +483,27 @@ def test_isolation_probe(engine, session):
         assert (
             connection.exec_driver_sql("SELECT current_database()").scalar_one() == name
         )
+
+    connect = AsyncConnection.connect
+    connected_databases = []
+
+    async def checked_connect(*args, **kwargs):
+        # Do not call the real driver if the probe picked anything but the verified target.
+        verified = {
+            "dbname": name,
+            "host": engine.url.host,
+            "port": engine.url.port,
+            "user": engine.url.username,
+            "password": engine.url.password,
+        }
+        if args or any(kwargs.get(key) != value for key, value in verified.items()):
+            pytest.fail("Health probe did not use the verified engine URL", pytrace=False)
+        assert kwargs["connect_timeout"] == 2
+        connection = await connect(*args, **kwargs)
+        connected_databases.append(connection.info.dbname)
+        return connection
+
+    monkeypatch.setattr(AsyncConnection, "connect", checked_connect)
     with TestClient(main.app) as client:
         assert client.get("/health").status_code == 200
+    assert connected_databases == [name]

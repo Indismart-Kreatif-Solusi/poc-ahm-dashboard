@@ -1,10 +1,13 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from typing import cast
 
+import psycopg
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
@@ -43,6 +46,110 @@ for logger in (
     cast(logging.Logger, engine.pool.logger),
 ):
     logger.addFilter(redact_exception_details)
+# Psycopg's connection-attempt debug logs stringify driver diagnostics before logging.
+logging.getLogger("psycopg").addFilter(lambda record: record.levelno > logging.DEBUG)
+
+_HEALTH_DEADLINE_S = 2.5
+
+
+async def _db_ping(db_engine: Engine, deadline: float) -> None:
+    args, kwargs = db_engine.dialect.create_connect_args(db_engine.url)
+    kwargs.update(connect_timeout=2, autocommit=True)
+    connection: psycopg.AsyncConnection | None = None
+    connect_error: Exception | None = None
+
+    async def connect() -> None:
+        # asyncio debug logs can include a task's result or exception.
+        nonlocal connection, connect_error
+        try:
+            connection = await psycopg.AsyncConnection.connect(*args, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - defer exception handling to the probe
+            connect_error = exc
+
+    connect_task = asyncio.create_task(connect())
+    try:
+        await asyncio.shield(connect_task)
+    except asyncio.CancelledError:
+        # Cancelling the await does not stop native DNS. Keep the probe slot
+        # until connect finishes and discard any late connection without SQL.
+        await asyncio.shield(connect_task)
+        if connection is not None:
+            await connection.close()
+        raise
+    if connect_error is not None:
+        raise connect_error
+    assert connection is not None
+    try:
+        # The probe can resume from connect before the request cancels it.
+        if asyncio.get_running_loop().time() >= deadline:
+            return
+        await connection.execute("SET statement_timeout = '250ms'")
+        await connection.execute("SELECT 1")
+    finally:
+        await connection.close()
+
+
+class _HealthProbe:
+    def __init__(self, db_engine: Engine) -> None:
+        self._engine = db_engine
+        self._task: asyncio.Task[str | None] | None = None
+        self._closed = False
+
+    def _probe_finished(self, task: asyncio.Task[str | None]) -> None:
+        if self._task is task:
+            self._task = None
+        # The request can stop awaiting before driver cleanup finishes.
+        if not task.cancelled():
+            task.exception()
+
+    @staticmethod
+    def _cancel(task: asyncio.Task[str | None]) -> None:
+        if not task.done() and not task.cancelling():
+            task.cancel()
+
+    async def check(self) -> str | None:
+        if self._closed or (self._task is not None and not self._task.done()):
+            return "ProbeUnavailable"
+
+        unexpected_error: Exception | None = None
+
+        async def run_probe() -> str | None:
+            # asyncio debug logs can include a task's result or exception.
+            nonlocal unexpected_error
+            try:
+                await _db_ping(self._engine, deadline)
+            except psycopg.Error as exc:
+                return type(exc).__name__
+            except Exception as exc:  # noqa: BLE001 - re-raise on the request path if timely
+                unexpected_error = exc
+            return None
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _HEALTH_DEADLINE_S
+        task = asyncio.create_task(run_probe())
+        self._task = task
+        task.add_done_callback(self._probe_finished)
+        try:
+            # Do not wait for cancellation cleanup on the HTTP response path.
+            done, _ = await asyncio.wait((task,), timeout=deadline - loop.time())
+        except asyncio.CancelledError:
+            self._cancel(task)
+            raise
+        # A completed task can become visible after the wait's timer fired.
+        if not done or loop.time() >= deadline:
+            self._cancel(task)
+            return "TimeoutError"
+        if task.cancelled():
+            return "CancelledError"
+        if unexpected_error is not None:
+            raise unexpected_error
+        return task.result()
+
+    async def aclose(self) -> None:
+        self._closed = True
+        if (task := self._task) is not None:
+            self._cancel(task)
+            await asyncio.wait((task,))
 
 
 @asynccontextmanager
@@ -50,10 +157,15 @@ async def _lifespan(_: FastAPI):
     # Created eagerly but started lazily: no LISTEN session or task runs until
     # the first stream subscribes.
     stream = CameraEventStream(engine)
+    health_probe = _HealthProbe(engine)
     try:
-        yield {"c6_stream": stream}
+        yield {"c6_stream": stream, "health_probe": health_probe}
     finally:
-        await stream.aclose()
+        health_cleanup = asyncio.create_task(health_probe.aclose())
+        try:
+            await stream.aclose()
+        finally:
+            await health_cleanup
 
 
 class _App(FastAPI):
@@ -94,17 +206,11 @@ for router in (auth.router, zones.router, cameras.router, occupancy.router, viol
     app.include_router(router, prefix="/api/v1")
 
 
-def _db_ping() -> None:
-    with engine.connect() as connection:
-        connection.exec_driver_sql("SELECT 1")
-
-
 @app.get("/health")
-def health(request: Request):
-    try:
-        _db_ping()
-    except SQLAlchemyError as exc:
-        request.state.request_error_type = type(exc).__name__
+async def health(request: Request):
+    probe: _HealthProbe = request.state.health_probe
+    if (error_type := await probe.check()) is not None:
+        request.state.request_error_type = error_type
         return JSONResponse(
             status_code=503,
             content={

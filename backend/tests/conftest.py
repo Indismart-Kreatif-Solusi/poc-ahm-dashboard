@@ -49,8 +49,11 @@ from app.database import get_session
 
 
 @event.listens_for(_unverified_engine, "do_connect")
-def _deny_unverified_database(*_args) -> None:
+def _deny_unverified_database(*_args):
     raise RuntimeError("Database access requires a verified disposable target via the engine fixture")
+
+# Direct Psycopg consumers bypass SQLAlchemy's do_connect event.
+_unverified_engine.dialect.create_connect_args = _deny_unverified_database
 
 
 from app.core import ratelimit
