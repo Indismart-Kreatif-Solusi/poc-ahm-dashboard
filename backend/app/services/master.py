@@ -182,7 +182,6 @@ def list_cameras(
 
 
 def camera_counts(session: Session, *, zone_id: int | None = None) -> dict:
-    """Counts for the C1 header, optionally zone-scoped."""
     stmt = select(func.count(), func.count().filter(_online_filter())).select_from(
         Camera
     )

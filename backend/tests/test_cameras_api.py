@@ -1,6 +1,11 @@
 from datetime import UTC, datetime
 
 import pytest
+from c6_helpers import committed_auth, master_rows, set_camera_online
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.services import master
 
 CAMERA_PAYLOAD = {
     "name": "Kamera Pintu",
@@ -54,6 +59,37 @@ def test_list_cameras_returns_details_and_counts(admin_client, zone_factory, cam
     assert inactive["status"] == "offline"
 
 
+def test_list_cameras_uses_one_snapshot_during_heartbeat(engine, monkeypatch):
+    path = "/api/v1/cameras"
+    list_cameras = master.list_cameras
+    with (
+        master_rows(engine) as rows,
+        committed_auth(engine) as auth,
+        TestClient(app) as client,
+    ):
+        def list_then_commit(session, **filters):
+            cameras = list_cameras(session, **filters)
+            set_camera_online(engine, rows.camera_id)
+            return cameras
+
+        headers = auth.headers
+        with monkeypatch.context() as patch:
+            patch.setattr(master, "list_cameras", list_then_commit)
+            first = client.get(path, headers=headers)
+        second = client.get(path, headers=headers)
+
+        assert first.status_code == second.status_code == 200
+        before, after = first.json(), second.json()
+        assert [(item["id"], item["status"]) for item in before["data"]] == [
+            (rows.camera_id, "offline")
+        ]
+        assert before["meta"] == {"total": 1, "online": 0, "offline": 1}
+        assert [(item["id"], item["status"]) for item in after["data"]] == [
+            (rows.camera_id, "online")
+        ]
+        assert after["meta"] == {"total": 1, "online": 1, "offline": 0}
+
+
 @pytest.mark.parametrize(
     ("status", "expected_codes"),
     [("online", ["CAM-ON"]), ("offline", ["CAM-OFF", "CAM-INACTIVE"])],
@@ -88,6 +124,7 @@ def test_list_cameras_meta_is_fleet_wide_when_filtered(
 ):
     zone_a = zone_factory(name="Zona A")
     zone_b = zone_factory(name="Zona B")
+    empty_zone = zone_factory(name="Zona Kosong")
     camera_factory(zone_a, code="CAM-A1", name="A Online 1", is_online=True)
     camera_factory(zone_a, code="CAM-A2", name="A Online 2", is_online=True)
     camera_factory(zone_b, code="CAM-B1", name="B Offline")
@@ -99,6 +136,14 @@ def test_list_cameras_meta_is_fleet_wide_when_filtered(
     by_status = admin_client.get("/api/v1/cameras", params={"status": "online"}).json()
     assert [item["code"] for item in by_status["data"]] == ["CAM-A1", "CAM-A2"]
     assert by_status["meta"] == {"total": 3, "online": 2, "offline": 1}
+
+    empty = admin_client.get("/api/v1/cameras", params={"zone_id": empty_zone.id})
+    assert empty.status_code == 200
+    assert empty.json() == {
+        "success": True,
+        "data": [],
+        "meta": {"total": 3, "online": 2, "offline": 1},
+    }
 
 
 def test_list_cameras_combined_status_and_zone(admin_client, zone_factory, camera_factory):

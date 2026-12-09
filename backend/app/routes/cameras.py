@@ -6,7 +6,7 @@ from starlette.responses import StreamingResponse
 
 from app.adapters.sse import CameraEventStreamResponse, c6_stream
 from app.core.envelope import ok
-from app.deps import AdminUser, CurrentUser, DbSession
+from app.deps import AdminUser, CurrentUser, DbSession, use_repeatable_read
 from app.schemas.cameras import (
     ZONE_ID_MAX,
     ZONE_ID_MIN,
@@ -19,7 +19,7 @@ from app.services.camera_event_stream import CameraEventStream
 router = APIRouter(prefix="/cameras", tags=["cameras"])
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(use_repeatable_read)])
 def list_cameras(
     _: CurrentUser,
     session: DbSession,
