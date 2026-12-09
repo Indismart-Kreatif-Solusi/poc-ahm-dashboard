@@ -551,6 +551,64 @@ def test_timeseries_uses_current_night_shift_for_historical_buckets(
     assert [{**bucket, "shift": None} for bucket in data["series"]] == before["series"]
 
 
+@pytest.mark.parametrize(
+    ("day", "first_label", "second_label"),
+    [
+        (date(1900, 1, 1), "1899-12-31T16:00:00+00:00", "1899-12-31T17:00:00+00:00"),
+        (date(1951, 1, 2), "1951-01-01T23:30:00+07:30", "1951-01-02T00:30:00+07:30"),
+    ],
+    ids=["subminute-offset", "minute-offset"],
+)
+def test_timeseries_historical_labels_preserve_fixed_grid(
+    viewer_client, zone_factory, camera_factory, violation_factory, frozen_now,
+    monkeypatch, day, first_label, second_label,
+):
+    # The first grid hour starts at 23:07:12 or 23:30 Jakarta time, not at 23:00.
+    monkeypatch.setenv("VIOLATIONS_NIGHT_SHIFT_START", "23:05")
+    monkeypatch.setenv("VIOLATIONS_NIGHT_SHIFT_END", "00:05")
+    schedule = Settings(
+        _env_file=None,  # pyright: ignore[reportCallIssue]
+        POSTGRES_USER="u",
+        POSTGRES_PASSWORD="p",
+        POSTGRES_DB="unused",
+        POSTGRES_HOST="localhost",
+        POSTGRES_PORT=5432,
+    )
+    monkeypatch.setattr("app.services.violations.settings", schedule, raising=False)
+    zone = zone_factory()
+    camera = camera_factory(zone)
+    boundary = datetime.combine(day - timedelta(days=1), time(17), tzinfo=UTC)
+    violation_factory(zone, camera, boundary - timedelta(seconds=1))
+    violation_factory(zone, camera, boundary)
+    violation_factory(zone, camera, boundary + timedelta(seconds=1), "safety_line")
+
+    response = viewer_client.get(
+        TIMESERIES,
+        params={
+            "period": "custom", "start_date": day.isoformat(), "end_date": day.isoformat(),
+            "granularity": "hour",
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["series"][:2] == [
+        {
+            "bucket_start": first_label,
+            "total": 1,
+            "by_type": {"restricted_zone": 1, "safety_line": 0},
+            "shift": "shift_night",
+        },
+        {
+            "bucket_start": second_label,
+            "total": 2,
+            "by_type": {"restricted_zone": 1, "safety_line": 1},
+            "shift": None,
+        },
+    ]
+    assert data["summary"]["period_total"] == 3
+    assert data["summary"]["peak"] == {"bucket_start": second_label, "count": 2}
+
+
 def test_timeseries_rolling_summary(
     viewer_client, zone_factory, camera_factory, violation_factory, frozen_now,
 ):

@@ -1,9 +1,8 @@
 """Read model for the O1–O3 occupancy endpoints.
 
 Occupancy resets every WIB midnight: a zone's current count is the clamped
-net ``IN - OUT`` since 00:00 WIB. Peaks are computed event-by-event with
-window functions (never from timeseries buckets), so they land on the exact
-``detected_at`` of the event that reached the maximum.
+net ``IN - OUT`` since 00:00 WIB. Peaks are evaluated per event, not per bucket.
+If the opening balance wins, the peak is reported at the start of the period.
 """
 
 from datetime import UTC, date, datetime, timedelta
@@ -13,7 +12,7 @@ from sqlalchemy import DateTime, case, column, func, select, text, values
 from sqlalchemy.orm import Session
 from sqlmodel import col
 
-from app.core.time import iso_wib, now_utc, wib_day, wib_day_bounds
+from app.core.time import iso_rfc3339, now_utc, to_wib, wib_day, wib_day_bounds
 from app.models import Camera, Detection, Zone
 from app.services import master
 from app.services.master import camera_status
@@ -278,11 +277,11 @@ def _total_peak(
     pre = _pre_states(session, scan_start=scan_start, end=start, zone_id=zone_id)
     pre_total = sum(pre.values())
     if pre and (row is None or pre_total > row[0]):
-        return {"count": pre_total, "at": iso_wib(start)}
+        return {"count": pre_total, "at": to_wib(start).isoformat()}
     if row is None:
         return None
     count, detected_at = row
-    return {"count": int(count), "at": iso_wib(detected_at)}
+    return {"count": int(count), "at": to_wib(detected_at).isoformat()}
 
 
 def _zone_peaks(
@@ -306,7 +305,7 @@ def _zone_peaks(
         params["zone_id"] = zone_id
     rows = session.execute(text(_zone_peak_sql(zone_id)), params).all()
     peaks = {
-        zone: {"count": count, "at": iso_wib(detected_at)}
+        zone: {"count": count, "at": to_wib(detected_at).isoformat()}
         for zone, count, detected_at in rows
     }
     pre = _pre_states(session, scan_start=scan_start, end=start, zone_id=zone_id)
@@ -382,7 +381,7 @@ def _load_zone_rows(
         peak = peaks.get(zone_pk)
         pre_count = pre.get(zone_pk)
         if pre_count is not None and (peak is None or pre_count > peak["count"]):
-            peak = {"count": pre_count, "at": iso_wib(start)}
+            peak = {"count": pre_count, "at": to_wib(start).isoformat()}
         rows.append(
             {
                 "zone": master.zone_ref(zone),
@@ -406,7 +405,7 @@ def _load_zone_rows(
     # A stable sort keeps master.list_zones' (sort_order, id) for exact ties.
     rows.sort(key=lambda row: Fraction(-row["current_count"], row["capacity"]))
     meta = {
-        "as_of": iso_wib(as_of),
+        "as_of": to_wib(as_of).isoformat(),
         "total_current": total_current,
         "total_capacity": total_capacity,
     }
@@ -440,7 +439,7 @@ def summary(
         previous_total = sum(previous.values())
     else:
         current = current_counts(session, as_of=now, zone_id=zone_id)
-    rows, _ = _load_zone_rows(
+    rows, meta = _load_zone_rows(
         session,
         as_of=now,
         start=resolved.start,
@@ -451,8 +450,8 @@ def summary(
         current=current,
     )
 
-    current_total = sum(row["current_count"] for row in rows)
-    capacity = sum(row["capacity"] for row in rows)
+    current_total = meta["total_current"]
+    capacity = meta["total_capacity"]
     utilization = _utilization(current_total, capacity)
 
     entries, exits = flow_counts(
@@ -496,7 +495,7 @@ def summary(
     camera_totals = master.camera_counts(session, zone_id=zone_id)
 
     return {
-        "as_of": iso_wib(now),
+        "as_of": meta["as_of"],
         "current_count": current_total,
         "capacity": capacity,
         "utilization_pct": utilization,
@@ -625,7 +624,7 @@ def _series(
             if bucket >= first:
                 series.append(
                     {
-                        "bucket_start": iso_wib(bucket),
+                        "bucket_start": iso_rfc3339(to_wib(bucket)),
                         "in": ins_total,
                         "out": outs_total,
                         "occupancy": sum(max(value, 0) for value in net.values()),
@@ -637,11 +636,16 @@ def _series(
         cutoff = min(end, as_of)
         fallback_bucket = _floor(cutoff, _scan_start(cutoff), step)
         series.append(
-            {"bucket_start": iso_wib(fallback_bucket), "in": 0, "out": 0, "occupancy": 0}
+            {
+                "bucket_start": iso_rfc3339(to_wib(fallback_bucket)),
+                "in": 0,
+                "out": 0,
+                "occupancy": 0,
+            }
         )
     return {
         "granularity": granularity,
-        "now": iso_wib(as_of),
+        "now": iso_rfc3339(to_wib(as_of), timespec="auto"),
         "series": series,
     }
 

@@ -1,5 +1,3 @@
-"""Read model for violations reporting."""
-
 from datetime import UTC, date, datetime, timedelta
 from fractions import Fraction
 from typing import Literal
@@ -259,7 +257,7 @@ def timeseries(
             restricted, safety, entries = counts.get(start, (0, 0, 0))
             total = restricted + safety
             bucket_at = time.to_wib(start)
-            bucket_start = bucket_at.isoformat(timespec="seconds")
+            bucket_start = time.iso_rfc3339(bucket_at)
             shift = None
             if night_shift is not None:
                 night_start, night_end = night_shift
