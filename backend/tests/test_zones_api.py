@@ -161,8 +161,19 @@ def test_update_zone(admin_client, zone_factory):
     }
 
 
-def test_update_zone_not_found(admin_client):
-    response = admin_client.put("/api/v1/zones/999999", json=ZONE_PAYLOAD)
+@pytest.mark.parametrize("zone_id", [0, -1, "not-an-id", 2_147_483_648])
+def test_update_zone_rejects_invalid_zone_id(admin_client, zone_id):
+    response = admin_client.put(f"/api/v1/zones/{zone_id}", json=ZONE_PAYLOAD)
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"][0]["field"] == "zone_id"
+
+
+@pytest.mark.parametrize("zone_id", [1, 2_147_483_647])
+def test_update_zone_not_found(admin_client, zone_id):
+    response = admin_client.put(f"/api/v1/zones/{zone_id}", json=ZONE_PAYLOAD)
 
     assert response.status_code == 404
     assert response.json()["error"] == {

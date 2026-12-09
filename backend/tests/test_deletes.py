@@ -1,3 +1,5 @@
+import pytest
+
 from app.models import Camera, Zone
 
 
@@ -11,8 +13,19 @@ def test_delete_zone_returns_204(admin_client, session, zone_factory):
     assert session.get(Zone, zone.id) is None
 
 
-def test_delete_zone_not_found(admin_client):
-    response = admin_client.delete("/api/v1/zones/999999")
+@pytest.mark.parametrize("zone_id", [0, -1, "not-an-id", 2_147_483_648])
+def test_delete_zone_rejects_invalid_zone_id(admin_client, zone_id):
+    response = admin_client.delete(f"/api/v1/zones/{zone_id}")
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"][0]["field"] == "zone_id"
+
+
+@pytest.mark.parametrize("zone_id", [1, 2_147_483_647])
+def test_delete_zone_not_found(admin_client, zone_id):
+    response = admin_client.delete(f"/api/v1/zones/{zone_id}")
 
     assert response.status_code == 404
     assert response.json()["error"] == {
@@ -61,8 +74,19 @@ def test_delete_camera_returns_204(admin_client, session, zone_factory, camera_f
     assert session.get(Camera, camera.id) is None
 
 
-def test_delete_camera_not_found(admin_client):
-    response = admin_client.delete("/api/v1/cameras/999999")
+@pytest.mark.parametrize("camera_id", [0, -1, "not-an-id", 2_147_483_648])
+def test_delete_camera_rejects_invalid_camera_id(admin_client, camera_id):
+    response = admin_client.delete(f"/api/v1/cameras/{camera_id}")
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"][0]["field"] == "camera_id"
+
+
+@pytest.mark.parametrize("camera_id", [1, 2_147_483_647])
+def test_delete_camera_not_found(admin_client, camera_id):
+    response = admin_client.delete(f"/api/v1/cameras/{camera_id}")
 
     assert response.status_code == 404
     assert response.json()["error"] == {

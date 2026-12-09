@@ -127,8 +127,9 @@ def test_list_cameras_natural_code_order(admin_client, zone_factory, camera_fact
     assert [item["code"] for item in body["data"]] == ["CAM-9", "CAM-99", "CAM-100"]
 
 
-def test_list_cameras_non_integer_zone_id_returns_400(admin_client):
-    response = admin_client.get("/api/v1/cameras", params={"zone_id": "abc"})
+@pytest.mark.parametrize("zone_id", [0, -1, "not-an-id", 2_147_483_648])
+def test_list_cameras_rejects_invalid_zone_id(viewer_client, zone_id):
+    response = viewer_client.get("/api/v1/cameras", params={"zone_id": zone_id})
 
     assert response.status_code == 400
     error = response.json()["error"]
@@ -136,8 +137,9 @@ def test_list_cameras_non_integer_zone_id_returns_400(admin_client):
     assert error["details"][0]["field"] == "zone_id"
 
 
-def test_list_cameras_unknown_zone_returns_404(admin_client):
-    response = admin_client.get("/api/v1/cameras", params={"zone_id": 999999})
+@pytest.mark.parametrize("zone_id", [1, 2_147_483_647])
+def test_list_cameras_unknown_zone_returns_404(viewer_client, zone_id):
+    response = viewer_client.get("/api/v1/cameras", params={"zone_id": zone_id})
 
     assert response.status_code == 404
     assert response.json()["error"] == {
@@ -467,8 +469,19 @@ def test_update_camera(admin_client, zone_factory, camera_factory):
     assert data["status"] == "offline"
 
 
-def test_update_camera_not_found(admin_client):
-    response = admin_client.put("/api/v1/cameras/999999", json=CAMERA_PAYLOAD)
+@pytest.mark.parametrize("camera_id", [0, -1, "not-an-id", 2_147_483_648])
+def test_update_camera_rejects_invalid_camera_id(admin_client, camera_id):
+    response = admin_client.put(f"/api/v1/cameras/{camera_id}", json=CAMERA_PAYLOAD)
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"][0]["field"] == "camera_id"
+
+
+@pytest.mark.parametrize("camera_id", [1, 2_147_483_647])
+def test_update_camera_not_found(admin_client, camera_id):
+    response = admin_client.put(f"/api/v1/cameras/{camera_id}", json=CAMERA_PAYLOAD)
 
     assert response.status_code == 404
     assert response.json()["error"] == {
