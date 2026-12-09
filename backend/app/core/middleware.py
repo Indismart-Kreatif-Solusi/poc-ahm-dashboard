@@ -1,5 +1,6 @@
 """Middleware auth: default-deny seluruh /api/v1."""
 
+import asyncio
 from contextlib import contextmanager
 from functools import partial
 from inspect import isgeneratorfunction, signature
@@ -16,6 +17,7 @@ from app.deps import validate_access_payload
 
 API_PREFIX = "/api/v1"
 MAX_BODY_BYTES = 64 * 1024
+_BODY_TIMEOUT_SECONDS = 5.0
 
 
 class BodyLimitMiddleware:
@@ -45,7 +47,7 @@ class BodyLimitMiddleware:
 
 
 class BufferedBodyLimitMiddleware:
-    """Buffer at most the limit before allowing a handler to perform side effects."""
+    """Bound body size and receive time before a handler can perform side effects."""
 
     def __init__(self, app, max_bytes: int = MAX_BODY_BYTES) -> None:
         self.app = app
@@ -57,20 +59,49 @@ class BufferedBodyLimitMiddleware:
             return
 
         body = bytearray()
-        while True:
-            message = await receive()
-            if message["type"] == "http.disconnect":
-                return
-            chunk = message.get("body", b"")
-            if len(body) + len(chunk) > self.max_bytes:
-                response = error_json(
-                    413, "PAYLOAD_TOO_LARGE", "Ukuran request melebihi batas"
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _BODY_TIMEOUT_SECONDS
+        rejection = None
+        receive_raised_timeout = False
+        try:
+            async with asyncio.timeout_at(deadline):
+                while True:
+                    try:
+                        message = await receive()
+                    except TimeoutError:
+                        receive_raised_timeout = True
+                        raise
+                    if message["type"] == "http.disconnect":
+                        return
+                    # An immediately ready receive can return before the timer callback runs.
+                    if loop.time() >= deadline:
+                        rejection = 408
+                        break
+                    chunk = message.get("body", b"")
+                    if len(body) + len(chunk) > self.max_bytes:
+                        rejection = 413
+                        break
+                    body.extend(chunk)
+                    if not message.get("more_body", False):
+                        break
+        except TimeoutError:
+            if receive_raised_timeout:
+                raise
+            rejection = 408
+
+        if rejection is not None:
+            if rejection == 408:
+                # The unread body prevents reuse of this HTTP/1.x connection.
+                headers = (
+                    {"Connection": "close"} if scope["http_version"] in ("1.0", "1.1") else None
                 )
-                await response(scope, receive, send)
-                return
-            body.extend(chunk)
-            if not message.get("more_body", False):
-                break
+                response = error_json(
+                    408, "REQUEST_TIMEOUT", "Waktu menerima body habis", headers=headers
+                )
+            else:
+                response = error_json(413, "PAYLOAD_TOO_LARGE", "Ukuran request melebihi batas")
+            await response(scope, receive, send)
+            return
 
         async def replay():
             nonlocal body
