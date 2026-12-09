@@ -6,6 +6,7 @@ import threading
 import time
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Never, cast
 
 import pytest
@@ -40,6 +41,20 @@ def master(engine):
     with master_rows(engine) as rows:
         _online(engine, rows.camera_id)
         yield rows
+
+
+@pytest.fixture
+def advance_retry_clock(monkeypatch):
+    monotonic = 0.0
+    monkeypatch.setattr(
+        stream_module, "time", SimpleNamespace(monotonic=lambda: monotonic)
+    )
+
+    def advance():
+        nonlocal monotonic
+        monotonic += 10
+
+    return advance
 
 
 def _payload(frame: bytes) -> dict:
@@ -82,6 +97,29 @@ async def test_snapshot_frame_names_event_type(engine, master):
         async with stream.subscribe(zone_id=master.zone_id, user_id=1) as sub:
             snapshot = await _next(sub)
             assert b"event: camera.event_counts.snapshot\n" in snapshot.frame
+    finally:
+        await stream.aclose()
+
+
+async def test_snapshot_cutoff_is_the_query_time_not_the_publication_time():
+    clock = Clock(BASE)
+    stream = CameraEventStream(cast(Engine, None), now=clock, coalesce_ms=0)
+    stream._started = True
+    stream._ready.set()
+    later = BASE + timedelta(seconds=5)
+
+    def read(zone_id, as_of):
+        assert as_of == BASE
+        clock.value = later  # Advance during I/O, before the pass publishes.
+        return [], None
+
+    stream._read_rows = read
+    try:
+        async with stream.subscribe(zone_id=1, user_id=1) as sub:
+            await stream._run_pass()
+            snapshot = await _next(sub, timeout=1)
+            assert clock.value == later
+            assert snapshot.as_of == BASE
     finally:
         await stream.aclose()
 
@@ -324,13 +362,10 @@ async def test_snapshot_query_failure_retry_budget(engine, master):
             assert _count(last_good.frame) == 0
 
             original = stream._read_rows
-            attempts = 0
             attempt = asyncio.Event()
             gate = threading.Semaphore(0)
 
             def failing_read(zone_id, as_of):
-                nonlocal attempts
-                attempts += 1
                 loop.call_soon_threadsafe(attempt.set)
                 if not gate.acquire(timeout=10):
                     raise RuntimeError("failure gate was never released")
@@ -341,14 +376,11 @@ async def test_snapshot_query_failure_retry_budget(engine, master):
                 engine, master.zone_id, master.camera_id, BASE - timedelta(seconds=1)
             )
 
-            for _ in range(2):
+            for _ in range(3):
                 await asyncio.wait_for(attempt.wait(), 5)
                 attempt.clear()
                 assert not sub.closed.is_set()
                 gate.release()
-            await asyncio.wait_for(attempt.wait(), 5)
-            attempt.clear()
-            gate.release()
             await asyncio.wait_for(sub.closed.wait(), 5)
 
             # No failed frame is queued: the last good snapshot is untouched.
@@ -359,19 +391,14 @@ async def test_snapshot_query_failure_retry_budget(engine, master):
                 async with stream.subscribe(zone_id=master.zone_id, user_id=2):
                     pass
             assert rejected.value.status_code == 503
-
-            stream._read_rows = original
-            recovered = await _next_matching(
-                sub,
-                lambda snapshot: _count(snapshot.frame) == 1,
-                timeout=5,
-            )
-            assert recovered.day == BASE.date()
-
-            async with stream.subscribe(zone_id=master.zone_id, user_id=2) as fresh:
-                assert _count((await _next(fresh)).frame) == 1
         finally:
             await ctx.__aexit__(None, None, None)
+        stream._read_rows = original
+        async with stream.subscribe(zone_id=master.zone_id, user_id=2) as fresh:
+            recovered = await _next(fresh)
+            assert _count(recovered.frame) == 1
+            assert recovered.day == BASE.date()
+            assert sub.snapshots.empty()
     finally:
         await stream.aclose()
 
@@ -639,6 +666,90 @@ async def test_reopened_filter_does_not_inherit_inflight_snapshot_or_deadline():
         await stream.aclose()
 
 
+@pytest.mark.parametrize(
+    "recover_while_registered",
+    [False, True],
+    ids=["release-before-retry", "recover-while-registered"],
+)
+async def test_scoped_query_failures_do_not_close_untouched_filter(
+    engine, master, advance_retry_clock, recover_while_registered
+):
+    zone_a = master.add_zone()
+    zone_b = master.zone_id
+    stream = CameraEventStream(engine, now=Clock(BASE), coalesce_ms=0)
+    # Drive the real refresh passes directly, without background scheduling.
+    stream._started = True
+    stream._ready.set()
+    original_read = stream._read_rows
+    attempts = []
+    fail_a = True
+
+    def read(zone_id, as_of):
+        attempts.append(zone_id)
+        if zone_id == zone_a and fail_a:
+            raise RuntimeError("injected zone A query failure")
+        return original_read(zone_id, as_of)
+
+    try:
+        async with stream.subscribe(zone_id=zone_b, user_id=2) as sub_b:
+            async with stream.subscribe(zone_id=zone_a, user_id=1) as sub_a:
+                await stream._run_pass()
+                assert _payload((await _next(sub_a)).frame)["data"] == []
+                assert _count((await _next(sub_b)).frame) == 0
+
+                stream._read_rows = read
+                stream.refresh(zone_a)
+                for attempt in range(1, 4):
+                    await stream._run_pass()
+                    assert attempts == [zone_a] * attempt
+                    assert sub_a.closed.is_set() == (attempt == 3)
+                    if attempt < 3:
+                        advance_retry_clock()
+                        stream._promote_due()
+
+                assert not sub_b.closed.is_set()
+                assert sub_b.snapshots.empty()
+                with pytest.raises(AppError) as rejected:
+                    async with stream.subscribe(zone_id=zone_a, user_id=3):
+                        pytest.fail("admitted a subscriber to the failed filter")
+                assert rejected.value.status_code == 503
+
+                if recover_while_registered:
+                    # A can recover without a NOTIFY while its closed context exists.
+                    fail_a = False
+                    advance_retry_clock()
+                    stream._promote_due()
+                    await stream._run_pass()
+                    assert attempts == [zone_a] * 4
+                    async with stream.subscribe(zone_id=zone_a, user_id=3) as fresh:
+                        await stream._run_pass()
+                        assert _payload((await _next(fresh)).frame)["data"] == []
+                    assert attempts == [zone_a] * 5
+                    assert sub_a.closed.is_set()
+                    assert sub_a.snapshots.empty()
+
+            attempts_at_release = len(attempts)
+
+            # The remaining retry deadline cannot poll B once A has released.
+            advance_retry_clock()
+            stream._promote_due()
+            await stream._run_pass()
+            assert len(attempts) == attempts_at_release
+            assert not sub_b.closed.is_set()
+            assert sub_b.snapshots.empty()
+
+            _insert_detection(
+                engine, zone_b, master.camera_id, BASE - timedelta(seconds=1)
+            )
+            stream.refresh(zone_b)
+            async with stream.subscribe(zone_id=zone_b, user_id=4) as fresh:
+                await stream._run_pass()
+                assert _count((await _next(sub_b)).frame) == 1
+                assert _count((await _next(fresh)).frame) == 1
+    finally:
+        await stream.aclose()
+
+
 async def test_partial_filter_failure_keeps_other_zone_open():
     stream = CameraEventStream(cast(Engine, None), now=Clock(BASE), coalesce_ms=0)
     stream._started = True
@@ -666,6 +777,176 @@ async def test_partial_filter_failure_keeps_other_zone_open():
     await ctx2.__aexit__(None, None, None)
     await ctx1.__aexit__(None, None, None)
     await stream.aclose()
+
+
+async def test_all_selected_query_failures_close_zone_and_fleet(advance_retry_clock):
+    stream = CameraEventStream(cast(Engine, None), now=Clock(BASE), coalesce_ms=0)
+    stream._started = True
+    stream._ready.set()
+
+    def read(zone_id, as_of):
+        if zone_id in (None, 1):
+            raise RuntimeError("injected query failure")
+        return [], None
+
+    stream._read_rows = read
+    try:
+        async with (
+            stream.subscribe(zone_id=None, user_id=1) as fleet,
+            stream.subscribe(zone_id=1, user_id=2) as zone,
+        ):
+            for attempt in range(1, 4):
+                await stream._run_pass()
+                for sub in (fleet, zone):
+                    assert sub.closed.is_set() == (attempt == 3)
+                    assert sub.snapshots.empty()
+                advance_retry_clock()
+                stream._promote_due()
+            for key in (None, 1):
+                with pytest.raises(AppError) as rejected:
+                    async with stream.subscribe(zone_id=key, user_id=3):
+                        pytest.fail("admitted a subscriber to a failed filter")
+                assert rejected.value.status_code == 503
+            async with stream.subscribe(zone_id=2, user_id=3) as healthy:
+                await stream._run_pass()
+                assert _payload((await _next(healthy)).frame)["data"] == []
+    finally:
+        await stream.aclose()
+
+
+async def test_inflight_third_query_failure_preserves_late_same_filter_subscriber(
+    advance_retry_clock,
+):
+    stream = CameraEventStream(cast(Engine, None), now=Clock(BASE), coalesce_ms=0)
+    stream._started = True
+    stream._ready.set()
+    loop = asyncio.get_running_loop()
+    third_read = asyncio.Event()
+    release = threading.Event()
+    attempts = 0
+
+    def read(zone_id, as_of):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 3:
+            loop.call_soon_threadsafe(third_read.set)
+            assert release.wait(5)
+        raise RuntimeError("injected query failure")
+
+    stream._read_rows = read
+    task = None
+    try:
+        async with AsyncExitStack() as stack:
+            old = await stack.enter_async_context(stream.subscribe(zone_id=1, user_id=1))
+            for _ in range(2):
+                await stream._run_pass()
+                advance_retry_clock()
+                stream._promote_due()
+            task = asyncio.create_task(stream._run_pass())
+            await asyncio.wait_for(third_read.wait(), 5)
+            late = await stack.enter_async_context(stream.subscribe(zone_id=1, user_id=2))
+            release.set()
+            await task
+
+            assert old.closed.is_set()
+            assert not late.closed.is_set()
+            assert late.snapshots.empty()
+
+            stream._read_rows = lambda zone_id, as_of: ([], None)
+            advance_retry_clock()
+            stream._promote_due()
+            await stream._run_pass()
+            assert _payload((await _next(late)).frame)["data"] == []
+            assert old.snapshots.empty()
+    finally:
+        release.set()
+        if task is not None and not task.done():
+            await task
+        await stream.aclose()
+
+
+async def test_repeated_snapshot_encoding_failure_exhausts_shared_budget(monkeypatch):
+    stream = CameraEventStream(
+        cast(Engine, None), now=Clock(BASE), coalesce_ms=0, query_timeout_s=0
+    )
+    stream._started = True
+    stream._ready.set()
+    fail_read = False
+    fail_encode = True
+    encode_attempts = 0
+    permit = asyncio.Semaphore(0)
+    completed = asyncio.Queue()
+    run_pass = stream._run_pass
+    encode = stream_module.format_sse_event
+
+    def read(zone_id, as_of):
+        if fail_read:
+            raise RuntimeError("injected query failure")
+        return [], None
+
+    def encode_snapshot(**kwargs):
+        nonlocal encode_attempts
+        encode_attempts += 1
+        if fail_encode:
+            raise RuntimeError("injected snapshot encoding failure")
+        return encode(**kwargs)
+
+    async def controlled_pass():
+        await permit.acquire()
+        try:
+            await run_pass()
+        finally:
+            # The loop handles any exception before next yielding control.
+            completed.put_nowait(None)
+
+    async def next_pass():
+        permit.release()
+        await asyncio.wait_for(completed.get(), 5)
+
+    async def assert_admission_unavailable():
+        with pytest.raises(AppError) as rejected:
+            async with stream.subscribe(zone_id=1, user_id=2):
+                pytest.fail("admitted a subscriber before the refresh loop recovered")
+        assert rejected.value.status_code == 503
+
+    stream._read_rows = read
+    monkeypatch.setattr(stream, "_run_pass", controlled_pass)
+    monkeypatch.setattr(stream_module, "format_sse_event", encode_snapshot)
+    try:
+        async with stream.subscribe(zone_id=1, user_id=1) as sub:
+            task = asyncio.create_task(stream._refresh_loop())
+            try:
+                # No new dirty signals: the loop must schedule each retry itself.
+                for attempt in range(1, 4):
+                    await next_pass()
+                    assert encode_attempts == attempt
+                    assert sub.closed.is_set() == (attempt == 3)
+                await assert_admission_unavailable()
+
+                # With only closed subscribers left, a retry must still encode.
+                await next_pass()
+                assert encode_attempts == 4
+                await assert_admission_unavailable()
+
+                fail_read = True
+                await next_pass()
+                assert encode_attempts == 4
+                await assert_admission_unavailable()
+
+                fail_read = False
+                fail_encode = False
+                await next_pass()
+                assert encode_attempts == 5
+                async with stream.subscribe(zone_id=1, user_id=2) as fresh:
+                    await next_pass()
+                    assert _payload((await _next(fresh)).frame)["data"] == []
+                assert sub.closed.is_set()
+                assert sub.snapshots.empty()
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+    finally:
+        await stream.aclose()
 
 
 async def test_refresh_loop_survives_unexpected_pass_exception():

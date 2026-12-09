@@ -44,8 +44,8 @@ _BACKOFF_MIN_S = 0.25
 _BACKOFF_MAX_S = 5.0
 _FAILURE_BUDGET = 3
 _BROADCAST_COALESCE_S = 0.25
-# Keep real DB work inside the production base pool (5 connections); the
-# explicit pool_timeout in app.database fails fast instead of queueing for 30s.
+# Snapshot reads and session checks use separate gates, each with this limit.
+# The pool timeout bounds connection waits when these and other requests overlap.
 _MAX_CONCURRENT_READS = 4
 
 
@@ -78,9 +78,10 @@ class _DbGate:
 
 @dataclass(frozen=True, slots=True)
 class Snapshot:
-    """One encoded frame plus the WIB day it was computed for."""
+    """One encoded frame and the WIB day and cutoff used by its query."""
 
     day: date
+    as_of: datetime
     frame: bytes
 
 
@@ -92,6 +93,13 @@ class Subscription:
         self.user_id = user_id
         self.snapshots: asyncio.Queue[Snapshot] = asyncio.Queue(maxsize=1)
         self.closed = asyncio.Event()
+
+
+def _encode_snapshot_frame(rows: list[dict]) -> bytes:
+    return format_sse_event(
+        event="camera.event_counts.snapshot",
+        data_str=json.dumps(ok(rows), separators=(",", ":"), ensure_ascii=False),
+    )
 
 
 def _offer(subscription: Subscription, snapshot: Snapshot) -> None:
@@ -184,15 +192,13 @@ class CameraEventStream:
     def validate_semaphore(self) -> asyncio.Semaphore:
         return self._validate_semaphore
 
-    # admission
-
     def subscribe(
         self, *, zone_id: int | None, user_id: int
     ) -> contextlib.AbstractAsyncContextManager[Subscription]:
         return _SubscriptionContext(self, zone_id, user_id)
 
     def refresh(self, zone_id: int | None) -> None:
-        """Ask for a fresh pass after a stale-day frame was dropped."""
+        """Ask for a fresh pass after an invalid snapshot was dropped."""
         if zone_id in self._filters:
             self._mark_dirty({zone_id}, immediate=True)
 
@@ -205,7 +211,10 @@ class CameraEventStream:
             raise unavailable("Kapasitas stream proses penuh")
         if self._per_user.get(user_id, 0) >= MAX_STREAMS_PER_USER:
             raise _too_many()
-        if not self._query_healthy:
+        if (
+            not self._query_healthy
+            or self._key_failures.get(zone_id, 0) >= _FAILURE_BUDGET
+        ):
             raise unavailable("Snapshot peristiwa sedang tidak tersedia")
 
         self._total += 1
@@ -213,7 +222,12 @@ class CameraEventStream:
         subscription = Subscription(zone_id, user_id)
         try:
             await self._ensure_ready()
-            if self._closed or self._failed or not self._query_healthy:
+            if (
+                self._closed
+                or self._failed
+                or not self._query_healthy
+                or self._key_failures.get(zone_id, 0) >= _FAILURE_BUDGET
+            ):
                 raise unavailable()
             self._filters.setdefault(zone_id, set()).add(subscription)
             self._mark_dirty({zone_id}, immediate=True)
@@ -273,16 +287,13 @@ class CameraEventStream:
         while not self._ready.is_set():
             if self._failed or self._closed:
                 raise unavailable()
-            remaining = deadline - loop.time()
-            if remaining <= 0:
+            if loop.time() >= deadline:
                 raise unavailable("Listener stream belum siap")
             self._state.clear()
-            if self._ready.is_set():
-                continue
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._state.wait(), remaining)
-
-    # shutdown
+                # Wait in this task so a wake cannot mask request cancellation.
+                async with asyncio.timeout_at(deadline):
+                    await self._state.wait()
 
     async def aclose(self) -> None:
         if self._closed:
@@ -313,6 +324,7 @@ class CameraEventStream:
         self._filters.clear()
         self._dirty.clear()
         self._retry_keys.clear()
+        self._key_failures.clear()
         self._refresh_windows.clear()
 
     # refresh loop
@@ -355,9 +367,8 @@ class CameraEventStream:
         now = time.monotonic()
         if self._retry_at is not None and now >= self._retry_at:
             self._retry_at = None
-            keys = set(self._retry_keys) or set(self._filters)
+            self._mark_dirty(self._retry_keys)
             self._retry_keys.clear()
-            self._mark_dirty(keys)
         if self._refresh_windows:
             wall_now = self._now()
             due = {
@@ -459,71 +470,84 @@ class CameraEventStream:
         wall_now = self._now()
         if generation != self._generation or wall_now < as_of or wib_day(wall_now) != day:
             # Epoch/day change or clock rewind: recompute instead of publishing.
-            # `_failures` resets here, but `_query_healthy` deliberately does
-            # not: a listener reconnect does not prove the DB recovered.
-            self._failures = 0
-            self._key_failures.clear()
             self._retry_at = None
             self._retry_keys.clear()
-            self._mark_dirty(filter_groups, immediate=True)
+            self._mark_dirty(
+                (
+                    key
+                    for key, group in filter_groups.items()
+                    if self._filters.get(key) is group
+                ),
+                immediate=True,
+            )
             return
 
-        if success:
-            self._failures = 0
-            self._query_healthy = True
-
         midnight = wib_day_bounds(day)[1]
+        recovering = self._failures > 0 or not self._query_healthy
         for key, (rows, pending_at) in success:
-            self._key_failures.pop(key, None)
-            deadline = (
-                min(midnight, pending_at + datetime.resolution)
-                if pending_at is not None
-                else midnight
-            )
-            self._refresh_windows[key] = (as_of, deadline)
-            subscribers = subscribers_by_key[key] & filter_groups[key]
-            if not subscribers:
-                continue
-            frame = format_sse_event(
-                event="camera.event_counts.snapshot",
-                data_str=json.dumps(
-                    ok(rows), separators=(",", ":"), ensure_ascii=False
-                ),
-            )
-            snapshot = Snapshot(day=day, frame=frame)
-            for subscription in subscribers:
+            group = filter_groups[key]
+            snapshot = None
+            for subscription in subscribers_by_key[key]:
+                if subscription not in group or subscription.closed.is_set():
+                    continue
+                if snapshot is None:
+                    snapshot = Snapshot(
+                        day=day, as_of=as_of, frame=_encode_snapshot_frame(rows)
+                    )
                 _offer(subscription, snapshot)
+            if snapshot is None and recovering:
+                # Prove the encoder recovered even if every recipient closed.
+                _encode_snapshot_frame(rows)
+
+            self._key_failures.pop(key, None)
+            if any(not subscription.closed.is_set() for subscription in group):
+                deadline = (
+                    min(midnight, pending_at + datetime.resolution)
+                    if pending_at is not None
+                    else midnight
+                )
+                self._refresh_windows[key] = (as_of, deadline)
+            else:
+                self._refresh_windows.pop(key, None)
 
         for key in failed:
-            failures = self._key_failures.get(key, 0) + 1
-            if failures >= _FAILURE_BUDGET:
-                self._key_failures.pop(key, None)
-                self._dirty.discard(key)
-                self._retry_keys.discard(key)
-                self._refresh_windows.pop(key, None)
-                for subscription in subscribers_by_key[key] & filter_groups[key]:
+            failures = min(_FAILURE_BUDGET, self._key_failures.get(key, 0) + 1)
+            self._key_failures[key] = failures
+            group = filter_groups[key]
+            if failures == _FAILURE_BUDGET:
+                for subscription in subscribers_by_key[key] & group:
                     subscription.closed.set()
+
+            has_audience = any(
+                not subscription.closed.is_set() for subscription in group
+            )
+            if failures == _FAILURE_BUDGET or not has_audience:
+                self._refresh_windows.pop(key, None)
             else:
                 self._refresh_windows.setdefault(key, (as_of, midnight))
-                self._key_failures[key] = failures
-                self._retry_keys.add(key)
-                self._mark_dirty({key})
+            self._retry_keys.add(key)
+            self._mark_dirty({key})
 
         if failed:
             self._retry_at = time.monotonic() + self._query_timeout_s
-            if not success:
-                self._query_failed()
         else:
             self._retry_at = None
             self._retry_keys.clear()
 
+        # Reset the shared streak only after handling both result sets.
+        # An encoding error after a successful read is still a loop failure.
+        self._failures = 0
+        if success:
+            self._query_healthy = True
+
     def _query_failed(self) -> None:
         self._failures += 1
         self._retry_at = time.monotonic() + self._query_timeout_s
+        self._retry_keys.update(self._filters)
         if self._failures >= _FAILURE_BUDGET and self._query_healthy:
             self._query_healthy = False
             logger.warning(
-                "snapshot queries failed %d times; closing local streams",
+                "snapshot refresh loop failed %d times; closing local streams",
                 self._failures,
             )
             for subscribers in self._filters.values():
@@ -561,8 +585,6 @@ class CameraEventStream:
             text("SELECT set_config('statement_timeout', :value, true)"),
             {"value": str(milliseconds)},
         )
-
-    # listener supervisor
 
     async def _listen_loop(self) -> None:
         backoff = _BACKOFF_MIN_S
