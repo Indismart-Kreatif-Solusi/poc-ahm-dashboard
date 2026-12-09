@@ -14,55 +14,65 @@ MAX_KEYS = 2048
 _lock = threading.Lock()
 _failures: dict[str, list[tuple[float, int, int | None]]] = {}
 _attempt_ids = count()
-_last_prune = 0.0
 
 
-def _prune(now: float, *, force: bool = False) -> None:
-    global _last_prune
-    if not force and now - _last_prune < WINDOW_SECONDS and len(_failures) < MAX_KEYS:
-        return
-
+def _prune(now: float) -> None:
     stale = [
         key
         for key, attempts in _failures.items()
         if not attempts or now - attempts[-1][0] >= WINDOW_SECONDS
     ]
     for key in stale:
-        _failures.pop(key, None)
-
-    if len(_failures) > MAX_KEYS:
-        oldest = sorted(_failures.items(), key=lambda item: item[1][-1][0])
-        for key, _ in oldest[: len(_failures) - MAX_KEYS]:
-            _failures.pop(key, None)
-
-    _last_prune = now
+        del _failures[key]
 
 
 def check_and_record(ip_key: str, account_key: str) -> int:
     """Reserve an attempt before verification; reject when either limit is full."""
     with _lock:
         now = time.monotonic()
-        _prune(now)
+        missing = 0
 
         for key, limit in ((ip_key, IP_MAX_ATTEMPTS), (account_key, MAX_ATTEMPTS)):
-            attempts = [
-                entry
-                for entry in _failures.get(key, [])
-                if now - entry[0] < WINDOW_SECONDS
-            ]
-            _failures[key] = attempts
-            if len(attempts) >= limit:
+            attempts = _failures.get(key)
+            if attempts is None:
+                missing += 1
+                continue
+
+            expired = 0
+            for started, _, _ in attempts:
+                if now - started < WINDOW_SECONDS:
+                    break
+                expired += 1
+            live = len(attempts) - expired
+            if live >= limit:
                 raise AppError(
                     423,
                     "ACCOUNT_LOCKED",
                     "Terlalu banyak percobaan login, coba lagi nanti",
                 )
+            if not live:
+                del _failures[key]
+                missing += 1
+            elif expired:
+                del attempts[:expired]
+
+        if len(_failures) + missing > MAX_KEYS:
+            _prune(now)
+            if len(_failures) + missing > MAX_KEYS:
+                raise AppError(
+                    503,
+                    "SERVICE_UNAVAILABLE",
+                    "Layanan login sedang sibuk, coba lagi nanti",
+                )
 
         reserved = next(_attempt_ids)
-        _failures.setdefault(ip_key, []).append((now, reserved, None))
-        _failures.setdefault(account_key, []).append((now, reserved, None))
-        if len(_failures) > MAX_KEYS:
-            _prune(now, force=True)
+        reservation = (now, reserved, None)
+        for key in (ip_key, account_key):
+            attempts = _failures.get(key)
+            if attempts is None:
+                _failures[key] = [reservation]
+            else:
+                attempts.append(reservation)
         return reserved
 
 
@@ -98,7 +108,5 @@ def release(key: str, reserved: int) -> None:
 
 
 def reset() -> None:
-    global _last_prune
     with _lock:
         _failures.clear()
-        _last_prune = 0.0
