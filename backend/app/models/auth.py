@@ -30,6 +30,9 @@ class User(SQLModel, table=True):
     shift: str = Field(max_length=20)
     avatar_url: str | None = Field(default=None, max_length=500)
     is_active: bool = True
+    auth_generation: int = Field(
+        default=0, sa_column=Column(BigInteger, nullable=False, server_default=text("0"))
+    )
     last_login_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
@@ -47,6 +50,9 @@ class AuthSession(SQLModel, table=True):
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     user_id: int = Field(foreign_key="users.id", ondelete="CASCADE")
+    auth_generation: int = Field(
+        default=0, sa_column=Column(BigInteger, nullable=False, server_default=text("0"))
+    )
     expires_at: datetime = Field(
         sa_column=Column(DateTime(timezone=True), nullable=False)
     )

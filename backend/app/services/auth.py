@@ -51,14 +51,33 @@ def login(session: Session, username: str, password: str) -> dict:
     if user is None or not user.is_active:
         verify_password(password, _dummy_hash())  # samakan timing anti-enumerasi
         raise AppError(401, "INVALID_CREDENTIALS", "Username atau password salah")
-    if not verify_password(password, user.password_hash):
+    user_id = user.id
+    assert user_id is not None
+    password_hash = user.password_hash
+    auth_generation = user.auth_generation
+    if not verify_password(password, password_hash):
+        raise AppError(401, "INVALID_CREDENTIALS", "Username atau password salah")
+
+    # Serialize session issuance with account changes, not password verification.
+    user = session.get(
+        User, user_id, with_for_update={"key_share": True}, populate_existing=True
+    )
+    if (
+        user is None
+        or not user.is_active
+        or user.password_hash != password_hash
+        or user.auth_generation != auth_generation
+    ):
         raise AppError(401, "INVALID_CREDENTIALS", "Username atau password salah")
 
     now = now_utc()
-    user_id = user.id
-    assert user_id is not None
     deadline = now + timedelta(hours=8)
-    auth_session = AuthSession(user_id=user_id, created_at=now, expires_at=deadline)
+    auth_session = AuthSession(
+        user_id=user_id,
+        auth_generation=auth_generation,
+        created_at=now,
+        expires_at=deadline,
+    )
     session_id = auth_session.id
     refresh, jti, expires_at = create_refresh_token(user_id, session_id, deadline)
     user.last_login_at = now
@@ -136,9 +155,12 @@ def refresh_access(session: Session, refresh_token: str) -> dict:
         or auth_session.expires_at <= now
     ):
         raise AppError(401, "UNAUTHORIZED", "Sesi tidak berlaku")
-    user = session.get(User, user_id)
+    # A concurrent account change invalidates this family; do not lock the user here.
+    user = session.get(User, user_id, populate_existing=True)
     if user is None or not user.is_active:
         raise AppError(401, "UNAUTHORIZED", "User tidak aktif")
+    if auth_session.auth_generation != user.auth_generation:
+        raise AppError(401, "UNAUTHORIZED", "Sesi tidak berlaku")
     row = _refresh_row(session, jti, user_id, session_id)
     if row is None or row.expires_at <= now:
         raise AppError(401, "UNAUTHORIZED", "Refresh token sudah tidak berlaku")
