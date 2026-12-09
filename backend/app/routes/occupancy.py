@@ -1,4 +1,3 @@
-from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
@@ -6,6 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from app.core.envelope import ok
 from app.deps import CurrentUser, DbSession, use_repeatable_read
 from app.schemas.cameras import ZONE_ID_MAX, ZONE_ID_MIN
+from app.schemas.common import IsoDate
 from app.services import master, occupancy
 from app.services.periods import Granularity, PeriodName
 
@@ -21,8 +21,8 @@ def occupancy_summary(
     _: CurrentUser,
     session: DbSession,
     period: Annotated[PeriodName, Query()] = "today",
-    start_date: Annotated[date | None, Query()] = None,
-    end_date: Annotated[date | None, Query()] = None,
+    start_date: Annotated[IsoDate | None, Query()] = None,
+    end_date: Annotated[IsoDate | None, Query()] = None,
     zone_id: Annotated[int | None, Query(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)] = None,
 ) -> dict:
     if zone_id is not None:
@@ -43,8 +43,8 @@ def occupancy_zones(
     _: CurrentUser,
     session: DbSession,
     period: Annotated[PeriodName, Query()] = "today",
-    start_date: Annotated[date | None, Query()] = None,
-    end_date: Annotated[date | None, Query()] = None,
+    start_date: Annotated[IsoDate | None, Query()] = None,
+    end_date: Annotated[IsoDate | None, Query()] = None,
     zone_id: Annotated[int | None, Query(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)] = None,
 ) -> dict:
     if zone_id is not None:
@@ -64,8 +64,8 @@ def occupancy_timeseries(
     _: CurrentUser,
     session: DbSession,
     period: Annotated[PeriodName, Query()] = "today",
-    start_date: Annotated[date | None, Query()] = None,
-    end_date: Annotated[date | None, Query()] = None,
+    start_date: Annotated[IsoDate | None, Query()] = None,
+    end_date: Annotated[IsoDate | None, Query()] = None,
     zone_id: Annotated[int | None, Query(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)] = None,
     granularity: Annotated[Granularity | None, Query()] = None,
 ) -> dict:

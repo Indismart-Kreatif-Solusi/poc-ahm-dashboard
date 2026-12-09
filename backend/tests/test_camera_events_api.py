@@ -139,6 +139,33 @@ def test_event_counts_reject_invalid_queries(viewer_client, params, field):
     assert error["details"][0]["field"] == field
 
 
+@pytest.mark.parametrize("field", ["start_date", "end_date"])
+@pytest.mark.parametrize("value", ["2026-01-01T00:00:00Z", "20260101"])
+def test_event_counts_reject_noncanonical_dates(viewer_client, monkeypatch, field, value):
+    monkeypatch.setattr(
+        "app.services.camera_events.now_utc", lambda: datetime(2026, 1, 2, tzinfo=UTC)
+    )
+    response = viewer_client.get(PATH, params={**DAY, field: value})
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"][0]["field"] == field
+
+
+def test_event_counts_reject_future_only_custom_window(viewer_client, monkeypatch):
+    monkeypatch.setattr(
+        "app.services.camera_events.now_utc",
+        lambda: datetime(2025, 12, 31, 16, 59, 59, tzinfo=UTC),
+    )
+    response = viewer_client.get(PATH, params=DAY)
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"][0]["field"] == "start_date"
+
+
 def test_event_counts_zone_filter_uses_camera_and_detection_zones_after_move(
     admin_client, viewer_client, zone_factory, camera_factory, detection_factory
 ):

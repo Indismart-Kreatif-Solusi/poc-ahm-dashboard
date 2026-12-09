@@ -77,7 +77,6 @@ def period_bounds(
             end = min(end, as_of)
         return start, end
 
-    # Clamp open periods for requests that need a wall-clock cutoff.
     today = wib_day(as_of)
     end_of_today = wib_day_bounds(today)[1]
     if period in ("live", "today"):

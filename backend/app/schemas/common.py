@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Annotated
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict
@@ -13,6 +14,16 @@ def json_integer(value):
 
 
 JsonInteger = Annotated[int, BeforeValidator(json_integer)]
+
+
+def _iso_date(value: str) -> date:
+    parsed = date.fromisoformat(value)
+    if value != parsed.isoformat():
+        raise ValueError("Tanggal harus berformat YYYY-MM-DD")
+    return parsed
+
+
+IsoDate = Annotated[date, BeforeValidator(_iso_date)]
 
 
 class StrictModel(BaseModel):

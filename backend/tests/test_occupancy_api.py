@@ -412,6 +412,20 @@ def test_invalid_queries_return_validation_details(viewer_client, path, params, 
     assert error["details"][0]["field"] == field
 
 
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize("field", ["start_date", "end_date"])
+@pytest.mark.parametrize("value", ["2026-03-15T00:00:00Z", "20260315"])
+def test_occupancy_rejects_noncanonical_dates(viewer_client, frozen_now, path, field, value):
+    params = {"period": "custom", "start_date": DAY.isoformat(), "end_date": DAY.isoformat()}
+    params[field] = value
+    response = viewer_client.get(path, params=params)
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"][0]["field"] == field
+
+
 def test_future_stamped_rows_do_not_affect_occupancy(
     viewer_client, zone_factory, camera_factory, detection_factory, frozen_now
 ):
