@@ -4,7 +4,8 @@ import uuid
 from datetime import timedelta
 from functools import lru_cache
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from sqlmodel import col
 
@@ -107,18 +108,36 @@ def login(session: Session, username: str, password: str) -> dict:
 def _lock_session(
     session: Session, session_id: uuid.UUID, user_id: int
 ) -> AuthSession | None:
-    return (
-        session.execute(
-            select(AuthSession)
-            .where(
-                col(AuthSession.id) == session_id, col(AuthSession.user_id) == user_id
-            )
-            .with_for_update()
-            .execution_options(populate_existing=True)
+    prior_timeout_ms = session.execute(
+        text(
+            "SELECT setting::integer FROM pg_catalog.pg_settings "
+            "WHERE name = 'lock_timeout'"
         )
-        .scalars()
-        .first()
+    ).scalar_one()
+    capped = prior_timeout_ms == 0 or prior_timeout_ms > 1000
+    if capped:
+        session.execute(text("SET LOCAL lock_timeout = '1s'"))
+
+    stmt = (
+        select(AuthSession)
+        .where(col(AuthSession.id) == session_id, col(AuthSession.user_id) == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
+    try:
+        auth_session = session.execute(stmt).scalars().first()
+    except OperationalError as exc:
+        if getattr(exc.orig, "sqlstate", None) != "55P03":
+            raise
+        raise AppError(503, "SERVICE_UNAVAILABLE", "Sesi sedang diproses. Coba lagi.") from exc
+
+    # Restore only after success; the request rolls back an aborted transaction.
+    if capped:
+        session.execute(
+            text("SELECT pg_catalog.set_config('lock_timeout', :prior, true)"),
+            {"prior": f"{prior_timeout_ms}ms"},
+        )
+    return auth_session
 
 
 def _refresh_row(

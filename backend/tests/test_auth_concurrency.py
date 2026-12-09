@@ -4,17 +4,22 @@ import threading
 import time
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from c6_helpers import committed
-from sqlalchemy import delete, func, select
+from fastapi.testclient import TestClient
+from psycopg.errors import LockNotAvailable
+from sqlalchemy import delete, event, func, select, text
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import Session
 from sqlmodel import col
 
 from app.core.errors import AppError
 from app.core.security import decode_token, hash_password
 from app.deps import validate_access_payload
+from app.main import app
 from app.models import AuthSession, RefreshToken, User
 from app.services import auth as auth_service
 from app.services.auth import login, logout, refresh_access
@@ -91,8 +96,9 @@ def test_concurrent_refresh_revokes_family(engine, monkeypatch):
         with Session(engine) as session:
             try:
                 return 200, refresh_access(session, token)
-            except AppError:
-                return 401, None
+            except AppError as exc:
+                assert (exc.status_code, exc.code) == (401, "UNAUTHORIZED")
+                return exc.status_code, None
 
     try:
         results = _run_blocked_pair(engine, monkeypatch, refresh, refresh)
@@ -114,7 +120,7 @@ def test_concurrent_refresh_revokes_family(engine, monkeypatch):
                 refresh_access(session, winner["refresh_token"])
                 assert False, "rotated token survived reuse"
             except AppError as exc:
-                assert exc.status_code == 401
+                assert (exc.status_code, exc.code) == (401, "UNAUTHORIZED")
     finally:
         with Session(engine) as session:
             row = session.get(User, user_id)
@@ -145,7 +151,8 @@ def test_logout_serializes_with_rotation(engine, monkeypatch, logout_first):
         with Session(engine) as session:
             try:
                 return refresh_access(session, tokens["refresh_token"])
-            except AppError:
+            except AppError as exc:
+                assert (exc.status_code, exc.code) == (401, "UNAUTHORIZED")
                 return None
 
     def revoke():
@@ -177,7 +184,7 @@ def test_logout_serializes_with_rotation(engine, monkeypatch, logout_first):
                     refresh_access(session, result["refresh_token"])
                     assert False, "rotation survived logout"
                 except AppError as exc:
-                    assert exc.status_code == 401
+                    assert (exc.status_code, exc.code) == (401, "UNAUTHORIZED")
     finally:
         with Session(engine) as session:
             row = session.get(User, user_id)
@@ -422,3 +429,199 @@ def test_refresh_admitted_before_account_change_returns_unusable_pair(
         access = _auth_outcome(validate_access_payload, session, payload)
         refresh = _auth_outcome(refresh_access, session, rotated["refresh_token"])
     assert (access, refresh) == ((401, "UNAUTHORIZED"), (401, "UNAUTHORIZED"))
+
+
+@pytest.fixture
+def committed_auth(engine, committed_user):
+    with Session(engine) as session:
+        tokens = login(session, committed_user.username, "secret")
+    return tokens, decode_token(tokens["refresh_token"], "refresh")
+
+
+@contextmanager
+def _hold_session_row(engine, session_id):
+    with committed(engine) as connection:
+        connection.execute(
+            select(col(AuthSession.id))
+            .where(col(AuthSession.id) == session_id)
+            .with_for_update()
+        ).scalar_one()
+        yield
+
+
+def _auth_state(engine, session_id):
+    with Session(engine) as session:
+        auth_session = session.get(AuthSession, session_id)
+        assert auth_session is not None
+        rows = session.execute(
+            select(RefreshToken).where(col(RefreshToken.user_id) == auth_session.user_id)
+        ).scalars()
+        return auth_session.revoked_at, {
+            row.jti: (row.revoked_at, row.replaced_by_jti) for row in rows
+        }
+
+
+@pytest.mark.parametrize(
+    ("operation", "prior_timeout", "fuse", "expected_timeout_ms"),
+    [
+        pytest.param("refresh", None, "1500ms", 1000, id="refresh-default"),
+        pytest.param("logout", "2s", "1500ms", 1000, id="logout-capped"),
+        pytest.param("refresh", "250ms", "750ms", 250, id="refresh-stricter"),
+    ],
+)
+def test_auth_lock_contention(
+    engine, committed_auth, operation, prior_timeout, fuse, expected_timeout_ms
+):
+    tokens, payload = committed_auth
+    session_id, jti = uuid.UUID(payload["sid"]), uuid.UUID(payload["jti"])
+    path = f"/api/v1/auth/{operation}"
+    body = {"refresh_token": tokens["refresh_token"]}
+    headers = (
+        {"Authorization": f"Bearer {tokens['access_token']}"}
+        if operation == "logout"
+        else {}
+    )
+    failed_connection = None
+    db_outcome = []
+    observed_timeouts = []
+
+    def set_timeouts(connection):
+        connection.execute(
+            text("SELECT set_config('statement_timeout', :fuse, true)"), {"fuse": fuse}
+        )
+        if prior_timeout is not None:
+            connection.execute(
+                text("SELECT set_config('lock_timeout', :prior, true)"),
+                {"prior": prior_timeout},
+            )
+
+    def observe_lock_timeout(_conn, cursor, statement, *_args):
+        if "FROM auth_sessions" in statement and statement.rstrip().endswith("FOR UPDATE"):
+            with cursor.connection.cursor() as observer:
+                observer.execute(
+                    "SELECT setting::int FROM pg_catalog.pg_settings "
+                    "WHERE name = 'lock_timeout'"
+                )
+                row = observer.fetchone()
+                assert row is not None
+                observed_timeouts.append(row[0])
+
+    def record_error(context):
+        nonlocal failed_connection
+        failed_connection = context.connection
+        db_outcome.append(getattr(context.original_exception, "sqlstate", None))
+
+    def record_rollback(connection):
+        if connection is failed_connection:
+            db_outcome.append("rollback")
+
+    listeners = (
+        ("begin", set_timeouts),
+        ("before_cursor_execute", observe_lock_timeout),
+        ("handle_error", record_error),
+        ("rollback", record_rollback),
+    )
+    with TestClient(app, raise_server_exceptions=False) as client:
+        with _hold_session_row(engine, session_id):
+            for name, listener in listeners:
+                event.listen(engine, name, listener)
+            try:
+                response = client.post(path, json=body, headers=headers)
+            finally:
+                for name, listener in listeners:
+                    event.remove(engine, name, listener)
+
+            assert response.status_code == 503, db_outcome
+            assert response.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+            assert db_outcome == ["55P03", "rollback"]
+            assert observed_timeouts == [expected_timeout_ms]
+            assert _auth_state(engine, session_id) == (None, {jti: (None, None)})
+
+        response = client.post(path, json=body, headers=headers)
+
+    if operation == "logout":
+        assert response.status_code == 204
+        revoked, rows = _auth_state(engine, session_id)
+        assert revoked is not None
+        assert rows == {jti: (None, None)}
+    else:
+        assert response.status_code == 200
+        new_token = response.json()["data"]["refresh_token"]
+        new_jti = uuid.UUID(decode_token(new_token, "refresh")["jti"])
+        assert new_jti != jti
+        revoked, rows = _auth_state(engine, session_id)
+        assert revoked is None
+        assert rows.keys() == {jti, new_jti}
+        assert rows[jti][0] is not None
+        assert rows[jti][1] == new_jti
+        assert rows[new_jti] == (None, None)
+
+
+@pytest.mark.parametrize(("prior_timeout", "found"), [("0", True), ("2s", False)])
+def test_auth_lock_restores_timeout_after_select(engine, committed_auth, prior_timeout, found):
+    _, payload = committed_auth
+    session_id = uuid.UUID(payload["sid"]) if found else uuid.uuid4()
+    with committed(engine) as connection, Session(connection) as session:
+        if prior_timeout != "0":
+            session.execute(
+                text("SELECT set_config('lock_timeout', :prior, true)"),
+                {"prior": prior_timeout},
+            )
+        result = auth_service._lock_session(session, session_id, int(payload["sub"]))
+        assert (result is not None) == found
+        assert session.execute(text("SHOW lock_timeout")).scalar_one() == prior_timeout
+        session.commit()
+        assert session.execute(text("SHOW lock_timeout")).scalar_one() == "0"
+
+
+def test_auth_lock_propagates_statement_timeout(engine, committed_auth):
+    _, payload = committed_auth
+    session_id = uuid.UUID(payload["sid"])
+    with (
+        _hold_session_row(engine, session_id),
+        committed(engine) as connection,
+        Session(connection) as session,
+    ):
+        session.execute(text("SET LOCAL statement_timeout = '250ms'"))
+        with pytest.raises(DBAPIError) as caught:
+            auth_service._lock_session(session, session_id, int(payload["sub"]))
+        assert getattr(caught.value.orig, "sqlstate", None) == "57014"
+        statement = caught.value.statement
+        assert statement is not None
+        assert "FROM auth_sessions" in statement
+        assert statement.rstrip().endswith("FOR UPDATE")
+        session.rollback()
+        assert session.execute(text("SHOW lock_timeout")).scalar_one() == "0"
+
+
+@pytest.mark.parametrize(
+    "guc_prefix",
+    [
+        pytest.param("SET LOCAL lock_timeout", id="setup"),
+        pytest.param("SELECT pg_catalog.set_config('lock_timeout',", id="restore"),
+    ],
+)
+def test_auth_lock_propagates_guc_lock_error(engine, committed_auth, guc_prefix):
+    _, payload = committed_auth
+    original = LockNotAvailable()
+    injected = None
+
+    def fail_guc(_conn, _cursor, statement, parameters, *_args):
+        nonlocal injected
+        if statement.startswith(guc_prefix):
+            injected = OperationalError(statement, parameters, original)
+            raise injected
+
+    with committed(engine) as connection, Session(connection) as session:
+        event.listen(connection, "before_cursor_execute", fail_guc)
+        try:
+            with pytest.raises(OperationalError) as caught:
+                auth_service._lock_session(
+                    session, uuid.UUID(payload["sid"]), int(payload["sub"])
+                )
+        finally:
+            event.remove(connection, "before_cursor_execute", fail_guc)
+
+        assert caught.value is injected
+        assert caught.value.orig is original
+        assert original.sqlstate == "55P03"

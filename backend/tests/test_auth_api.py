@@ -276,7 +276,6 @@ def test_refresh_reuse_revokes_family(client, user_factory):
     assert reused.status_code == 401
     assert reused.json()["error"]["code"] == "UNAUTHORIZED"
 
-    # Token hasil rotasi pertama juga dicabut saat reuse terdeteksi.
     rotated = first.json()["data"]["refresh_token"]
     assert (
         client.post("/api/v1/auth/refresh", json={"refresh_token": rotated}).status_code
