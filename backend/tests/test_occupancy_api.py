@@ -56,7 +56,6 @@ def scenario(zone_factory, camera_factory, detection_factory, frozen_now):
     for _ in range(5):
         detection_factory(b, cam_b, detected_at=at(9), direction="IN")
 
-    # Previous period for period=today.
     for _ in range(6):
         detection_factory(a, cam_a, detected_at=at(12, days_ago=1), direction="IN")
     for _ in range(4):
@@ -577,6 +576,32 @@ def test_period_flow_totals_agree_across_midnight(
     if period == "custom":
         assert timeseries["granularity"] == "day"
         assert series[-1]["bucket_start"] == iso_wib(at(0))
+
+
+@pytest.mark.parametrize("frozen_now", [at(16, 35)], indirect=True)
+@pytest.mark.parametrize(("period", "days"), [("last_7_days", 7), ("last_30_days", 30)])
+def test_summary_rolling_entries_compare_to_same_wib_time(
+    viewer_client, zone_factory, camera_factory, detection_factory, frozen_now, period, days
+):
+    zone = zone_factory()
+    camera = camera_factory(zone)
+    for instant in (
+        at(0, days_ago=2 * days - 1),  # Start of the previous window.
+        at(10),
+        frozen_now,
+        at(16, 34, days_ago=days),
+        at(16, 35, days_ago=days),
+        at(16, 36, days_ago=days),
+    ):
+        detection_factory(zone, camera, detected_at=instant, direction="IN")
+
+    response = viewer_client.get(SUMMARY, params={"period": period, "zone_id": zone.id})
+
+    assert response.status_code == 200
+    assert response.json()["data"]["entries"] == {
+        "count": 1,
+        "change_pct_vs_previous": -50.0,
+    }
 
 
 @pytest.mark.parametrize("frozen_now", [at(0, days_ago=14)], indirect=True)

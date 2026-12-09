@@ -8,7 +8,7 @@ If the opening balance wins, the peak is reported at the start of the period.
 from datetime import UTC, date, datetime, timedelta
 from fractions import Fraction
 
-from sqlalchemy import DateTime, case, column, func, select, text, values
+from sqlalchemy import case, func, select, text
 from sqlalchemy.orm import Session
 from sqlmodel import col
 
@@ -16,6 +16,7 @@ from app.core.time import iso_rfc3339, now_utc, to_wib, wib_day, wib_day_bounds
 from app.models import Camera, Detection, Zone
 from app.services import master
 from app.services.master import camera_status
+from app.services.people_flow import load_bucket_flows
 from app.services.periods import Granularity, resolve_period
 
 WARNING_PCT = 85
@@ -41,7 +42,7 @@ def status_label(status: str) -> str:
     return _STATUS_LABELS[status]
 
 
-def _utilization(current: int, capacity: int) -> float:
+def utilization_pct(current: int, capacity: int) -> float:
     if not capacity:
         return 0.0
     scaled = 100 * current
@@ -333,7 +334,7 @@ def _zone_cameras(session: Session, zone_ids: list[int]) -> dict[int, list[dict]
 
 
 def _shares(currents: list[int], total: int) -> list[float]:
-    """Largest-remainder shares in tenths of a percent, summing to 1000."""
+    """Allocate 100% in tenths by largest remainder; return zeros for nonpositive totals."""
     if total <= 0:
         return [0.0 for _ in currents]
     tenths = []
@@ -376,7 +377,7 @@ def _load_zone_rows(
         zone_pk = zone.id
         assert zone_pk is not None
         value = current.get(zone_pk, 0)
-        utilization = _utilization(value, zone.capacity)
+        utilization = utilization_pct(value, zone.capacity)
         status = occupancy_status(utilization)
         peak = peaks.get(zone_pk)
         pre_count = pre.get(zone_pk)
@@ -452,7 +453,7 @@ def summary(
 
     current_total = meta["total_current"]
     capacity = meta["total_capacity"]
-    utilization = _utilization(current_total, capacity)
+    utilization = utilization_pct(current_total, capacity)
 
     entries, exits = flow_counts(
         session, start=resolved.start, end=resolved.end, zone_id=zone_id
@@ -574,38 +575,9 @@ def _series(
         day += timedelta(days=1)
         day_start, day_end = wib_day_bounds(day)
 
-    flows: dict[datetime, dict[int, tuple[int, int]]] = {}
-    if day_ranges:
-        days = values(
-            column("day_start", DateTime(timezone=True)),
-            column("day_end", DateTime(timezone=True)),
-            name="days",
-        ).data(day_ranges)
-        detected_at = col(Detection.detected_at)
-        origin = days.c.day_start
-        bucket_expr = origin if step is None else func.date_bin(step, detected_at, origin)
-        active_zone_ids = select(col(Zone.id)).where(col(Zone.is_active).is_(True))
-        stmt = (
-            select(
-                bucket_expr,
-                col(Detection.zone_id),
-                func.count().filter(col(Detection.direction) == "IN"),
-                func.count().filter(col(Detection.direction) == "OUT"),
-            )
-            .select_from(Detection)
-            .join(days, (detected_at >= origin) & (detected_at < days.c.day_end))
-            .where(
-                col(Detection.kind) == "people_flow",
-                detected_at >= scan_start,
-                detected_at < end,
-                col(Detection.zone_id).in_(active_zone_ids),
-            )
-            .group_by(bucket_expr, col(Detection.zone_id))
-        )
-        if zone_id is not None:
-            stmt = stmt.where(col(Detection.zone_id) == zone_id)
-        for bucket_start, zone, ins, outs in session.execute(stmt):
-            flows.setdefault(bucket_start.astimezone(UTC), {})[zone] = (ins, outs)
+    flows = load_bucket_flows(
+        session, day_ranges=day_ranges, end=end, step=step, zone_id=zone_id
+    )
 
     series = []
     for day_start, day_end in day_ranges:
