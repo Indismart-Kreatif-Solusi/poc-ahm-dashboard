@@ -256,6 +256,48 @@ def test_seed_preserves_password_and_active_session_when_config_changes(
     assert refreshed.status_code == 200
 
 
+@pytest.mark.parametrize("engine", ["tr_icu"], indirect=True)
+def test_seed_reuses_ascii_account_in_turkish_locale(session, client, user_factory, monkeypatch):
+    from app.config import settings
+    from app.core.security import hash_password
+    from app.models import AuthSession, User
+
+    user = user_factory(username="Admin", role="viewer")
+    user.password_hash = hash_password("original-password")
+    session.commit()
+    session.refresh(user)  # The generation was advanced by the database trigger.
+    login = client.post(
+        "/api/v1/auth/login", json={"username": "Admin", "password": "original-password"}
+    )
+    assert login.status_code == 200
+    tokens = login.json()["data"]
+    user.username = "ADMIN"
+    session.commit()
+    session.refresh(user)
+    old_session = session.scalars(select(AuthSession)).one()
+    original = (user.id, user.password_hash, user.auth_generation)
+    assert old_session.auth_generation == user.auth_generation == 1
+
+    monkeypatch.setattr(settings, "ADMIN_USERNAME", "\t Admin \u00a0")
+    monkeypatch.setattr(settings, "ADMIN_PASSWORD", "replacement-password")
+    seed.seed(session)
+
+    assert _count(session, User) == 2  # Existing admin match plus the new viewer.
+    session.refresh(user)
+    session.refresh(old_session)
+    assert (user.id, user.password_hash, user.auth_generation) == original
+    assert (user.username, user.role, user.is_active) == ("ADMIN", "viewer", True)
+    assert old_session.revoked_at is None
+    me = client.get(
+        "/api/v1/auth/me", headers={"Authorization": f"Bearer {tokens['access_token']}"}
+    )
+    assert me.status_code == 200
+    assert me.json()["data"]["id"] == user.id
+    assert client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
+    ).status_code == 200
+
+
 def test_seed_preserves_disabled_account_without_reviving_session(session, client):
     from app.config import settings
     from app.models import User

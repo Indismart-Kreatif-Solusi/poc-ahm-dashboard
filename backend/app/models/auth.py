@@ -7,13 +7,16 @@ from sqlalchemy import (
     Column,
     DateTime,
     Index,
+    String,
     UniqueConstraint,
     Uuid,
+    column,
     text,
 )
 from sqlmodel import Field, SQLModel
 
 from app.core.time import now_utc
+from app.core.username import username_key_sql
 
 from .base import created_at_column, updated_at_column
 
@@ -41,7 +44,7 @@ class User(SQLModel, table=True):
 
     __table_args__ = (
         CheckConstraint("role IN ('admin', 'viewer')", name="ck_users_role"),
-        Index("uq_users_username_lower", text("lower(username)"), unique=True),
+        Index("uq_users_username_ascii_key", username_key_sql(column("username", String())), unique=True),
     )
 
 

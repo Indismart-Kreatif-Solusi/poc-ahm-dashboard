@@ -62,6 +62,7 @@ from app.services.auth import login
 _TEST_COMPONENTS = ("USER", "PASSWORD", "DB", "HOST", "PORT")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 _PASSWORD_HASH = hash_password("secret")
+_TURKISH_ICU_DDL = " ENCODING 'UTF8' LOCALE_PROVIDER icu ICU_LOCALE 'tr-TR'"
 
 
 def _connection_values() -> dict[str, str]:
@@ -131,6 +132,8 @@ def _create_test_database(admin: Engine, *, locale: object) -> URL:
     name = f"run_{uuid.uuid4().hex}_test"
     if locale is True:  # Existing C/UTF8 fixture variant.
         locale_ddl = " ENCODING 'UTF8' LOCALE_PROVIDER libc LC_COLLATE 'C' LC_CTYPE 'C'"
+    elif locale == "tr_icu":
+        locale_ddl = _TURKISH_ICU_DDL
     else:
         locale_ddl = ""
     with admin.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:

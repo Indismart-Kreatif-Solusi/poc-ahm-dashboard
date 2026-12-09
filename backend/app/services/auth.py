@@ -4,7 +4,7 @@ import uuid
 from datetime import timedelta
 from functools import lru_cache
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlmodel import col
 
@@ -18,6 +18,7 @@ from app.core.security import (
     verify_password,
 )
 from app.core.time import iso_wib, now_utc
+from app.core.username import username_key, username_key_sql
 from app.models import AuthSession, RefreshToken, User
 
 
@@ -27,7 +28,7 @@ def _dummy_hash() -> str:
 
 
 def _find_user(session: Session, username: str) -> User | None:
-    stmt = select(User).where(func.lower(User.username) == username.strip().lower())
+    stmt = select(User).where(username_key_sql(col(User.username)) == username_key(username.strip()))
     return session.execute(stmt).scalars().first()
 
 

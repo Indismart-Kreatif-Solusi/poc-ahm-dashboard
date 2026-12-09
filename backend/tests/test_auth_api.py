@@ -6,6 +6,7 @@ import pytest
 from c6_helpers import committed
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -170,6 +171,36 @@ def test_login_and_me(client, user_factory, session):
 
     session.refresh(user)
     assert iso_wib(user.last_login_at) == data["user"]["last_login_at"]
+
+
+@pytest.mark.parametrize("engine", ["tr_icu"], indirect=True)
+def test_login_ascii_variants_resolve_same_id_in_turkish_locale(client, user_factory, session):
+    from app.services.auth import login
+
+    user = user_factory(username="ADMIN")
+    for alias in ("Admin", "\t ADMIN \u00a0"):
+        response = _login(client, alias)
+        assert response.status_code == 200
+        data = response.json()["data"]["user"]
+        assert (data["id"], data["username"]) == (user.id, "ADMIN")
+    data = login(session, "\t Admin \u00a0", "secret")["user"]
+    assert (data["id"], data["username"]) == (user.id, "ADMIN")
+
+
+@pytest.mark.parametrize("engine", ["tr_icu"], indirect=True)
+def test_login_keeps_non_ascii_usernames_distinct(client, user_factory):
+    upper = user_factory(username="É", password_hash=hash_password("upper-password"))
+    try:
+        lower = user_factory(username="é", password_hash=hash_password("lower-password"))
+    except IntegrityError:
+        raise AssertionError("The database rejected a distinct non-ASCII username.") from None
+    for user, password, other_password in (
+        (upper, "upper-password", "lower-password"),
+        (lower, "lower-password", "upper-password"),
+    ):
+        assert _login(client, user.username, other_password).status_code == 401
+        result = _issued_pair(client, user.username, password)
+        assert (result["user"]["id"], result["user"]["username"]) == (user.id, user.username)
 
 
 def test_me_requires_token(client):
