@@ -386,7 +386,7 @@ npx eslint .
 
 `--reload` wajib di Windows: tanpa itu uvicorn memakai `ProactorEventLoop` dan koneksi async `psycopg` gagal (`InterfaceError`). Alasannya dijelaskan di [`laporan-uji-api.md`](./laporan-uji-api.md) bagian 3.5.
 
-### Bersih-bersih setelah selesai
+### Bersih-bersih setelah selesai (sudah dijalankan)
 
 ```sql
 DROP SCHEMA ahm_pending CASCADE;
@@ -396,6 +396,17 @@ DROP SCHEMA ahm_pending CASCADE;
 git worktree remove ..\ahm-backend-pending
 # kembalikan .env.local frontend ke http://localhost:8000/api/v1
 ```
+
+Yang sudah dilakukan di mesin pengujian:
+
+| Langkah | Hasil |
+| :--- | :--- |
+| Hentikan backend pending (port 8001) | port tertutup, backend `develop` di 8000 tetap jalan |
+| `DROP SCHEMA ahm_pending CASCADE` | `ahm_pending.detections` (77 baris) hilang, `public.detections` tetap **20 baris** |
+| `git worktree remove ..\ahm-backend-pending` | worktree terdaftar tinggal satu (repo utama) |
+| `.env.local` dikembalikan | `NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1`, `INTEGRATED_API=true`, `.env.local.bak-8000` dihapus |
+
+Konsekuensi yang sudah diketahui: dengan `.env.local` menunjuk `develop`, halaman **Pelanggaran** dan **Prediksi** menampilkan `Gagal memuat data: Not Found` sampai PR backend masuk. Itu memang kondisi sebelum merge, bukan regresi. Kalau ingin semua halaman tampil normal dengan data mock sementara, set `NEXT_PUBLIC_INTEGRATED_API=false`.
 
 ---
 
@@ -407,3 +418,4 @@ git worktree remove ..\ahm-backend-pending
 - Lima temuan dari review browser sudah diperbaiki di branch ini: shift malam hardcode (7.2), badge sidebar (7.2a), total batang chart (7.2b), skala sumbu kanan (7.2c), dan auto-logout saat token kedaluwarsa (7.2d). Setelah perbaikan: badge sidebar = 12 = KPI Total, jumlah label batang chart = 12, dan sesi habis langsung diarahkan ke `/login` dengan keterangan, bukan menampilkan "Gagal memuat…" di tiap kartu.
 - Blok hijau "Shift malam" di grafik Dashboard **belum tampil** selama API masih dummy (`shift: null`). Itu perilaku yang benar, bukan regresi: backend menyatakan belum ada jadwal shift. Begitu `VIOLATIONS_NIGHT_SHIFT_START`/`_END` diisi di backend, blok itu muncul sendiri tanpa mengubah frontend.
 - `POST /auth/refresh` belum dipakai frontend. Auto-logout dipilih dulu karena paling sederhana; kalau nanti perlu sesi panjang tanpa login ulang, alur refresh bisa ditambahkan di titik yang sama.
+- Environment uji sudah dibongkar (lihat bagian 10): port 8001 mati, schema `ahm_pending` dihapus, worktree `ahm-backend-pending` dihapus, `.env.local` kembali ke `http://localhost:8000/api/v1`. Selama PR backend belum masuk, Pelanggaran & Prediksi akan 404 di lokal.
