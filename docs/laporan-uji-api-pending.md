@@ -15,7 +15,7 @@
 | Endpoint baru yang diuji | **6** — semuanya `200` |
 | Endpoint tersebut di `develop` | **404** (belum ada) — sudah dikonfirmasi dengan token `develop` sendiri |
 | Mismatch kontrak ditemukan | **9 field** di 2 modul |
-| File frontend diubah | **26** (semuanya di `frontend/src`) |
+| File frontend diubah | **32** (semuanya di `frontend/src`, dihitung terhadap `origin/develop`) |
 | `tsc --noEmit` / `eslint` | bersih, 0 error |
 | Uji E2E browser (login → 7 halaman) | **0 exception, 0 console error, 0 HTTP error, 0 teks rusak** |
 | Endpoint Pelanggaran/Prediksi terpanggil dari UI | semua `200`, angka di layar cocok dengan respons API |
