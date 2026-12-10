@@ -15,11 +15,11 @@
 | Endpoint baru yang diuji | **6** — semuanya `200` |
 | Endpoint tersebut di `develop` | **404** (belum ada) — sudah dikonfirmasi dengan token `develop` sendiri |
 | Mismatch kontrak ditemukan | **9 field** di 2 modul |
-| File frontend diubah | **17** (semuanya di `frontend/src`) |
+| File frontend diubah | **24** (semuanya di `frontend/src`) |
 | `tsc --noEmit` / `eslint` | bersih, 0 error |
 | Uji E2E browser (login → 7 halaman) | **0 exception, 0 console error, 0 HTTP error, 0 teks rusak** |
 | Endpoint Pelanggaran/Prediksi terpanggil dari UI | semua `200`, angka di layar cocok dengan respons API |
-| Temuan UX dari review manual | **3** (badge sidebar, total batang chart, skala sumbu kanan) — ketiganya sudah diperbaiki dan diukur ulang |
+| Temuan UX dari review manual | **4** (badge sidebar, total batang chart, skala sumbu kanan, auto-logout saat token habis) — semuanya sudah diperbaiki dan diukur ulang |
 
 Kesimpulan: **kontrak Pelanggaran (V1–V3) dan Prediksi (P1–P3) layak disambungkan.** Yang perlu dibereskan bukan backend, melainkan asumsi tipe di frontend — banyak field yang di mock selalu terisi, ternyata boleh `null`.
 
@@ -170,6 +170,13 @@ Dari review manual di browser, tiga hal berikut juga dirapikan:
 | `features/app-shell/types.ts` | `NavigationBadges` dihapus |
 | `mocks/navigation-badges.json` | dihapus (tidak ada pemakai lagi) |
 | `features/violations/components/violations-vs-entries-chart.tsx` | bucket 00:00–05:00 tidak lagi dibuang, dan batas atas sumbu kanan jadi adaptif |
+| `features/auth/session-end.ts` | modul baru: pengakhir sesi idempoten + listener redirect |
+| `features/auth/components/session-guard.tsx` | modul baru: auto-logout saat token kedaluwarsa |
+| `lib/api-client.ts` | 401 (selain login/refresh) memicu pengakhiran sesi |
+| `app/(app)/layout.tsx` | memasang `SessionGuard` |
+| `app/(auth)/login/page.tsx` | notice `?reason=expired` |
+| `features/auth/components/login-form.tsx` | menampilkan notice sesi berakhir |
+| `features/auth/hooks/use-login.ts` | reset state auto-logout setelah login ulang |
 
 Tidak ada file backend yang diubah, dan `.env.local` (yang menunjuk ke port 8001 selama pengujian) tetap masuk `.gitignore`.
 
@@ -177,7 +184,7 @@ Tidak ada file backend yang diubah, dan `.env.local` (yang menunjuk ke port 8001
 
 ## 7. Temuan
 
-Tiga catatan pertama perlu keputusan bersama tim backend sebelum merge. Tiga berikutnya (7.2a–7.2c) adalah temuan dari review manual di browser dan sudah diperbaiki di branch ini. Dua sisanya sekadar informasi agar tidak salah dibaca sebagai bug.
+Tiga catatan pertama perlu keputusan bersama tim backend sebelum merge. Empat berikutnya (7.2a–7.2d) adalah temuan dari review manual di browser dan sudah diperbaiki di branch ini. Dua sisanya sekadar informasi agar tidak salah dibaca sebagai bug.
 
 ### 7.1 Prediksi agregat hilang bila satu zona belum punya riwayat
 
@@ -242,6 +249,38 @@ Perbaikan: semua bucket pada hari itu digambar; `OPEN_HOUR`/`CLOSE_HOUR` sekaran
 Sumbu kanan dipaksa `domain={[0, Math.ceil(dataMax / 200) * 200]}`. Angka 200 masuk akal untuk data produksi, tapi pada data uji (maks 10 orang/jam) sumbu jadi 0–200 sehingga garis entries praktis rata di dasar dan tidak terbaca.
 
 Perbaikan: batas atas dihitung `niceEntriesMax()` — langkah adaptif `[1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10] × 10^n`, minimum 5. Contoh: maks 10 → 10, maks 266 → 300, maks 3.412 → 4.000. Sumbu kanan `/violations` kini `0 / 3 / 6 / 10` dan kurva arus masuk terlihat penuh.
+
+### 7.2d Token kedaluwarsa tidak auto-logout (sudah diperbaiki)
+
+Ini temuan paling mengganggu saat review manual. Setelah login lebih dari satu jam (`ACCESS_TOKEN_EXPIRE_SECONDS=3600`), semua query dijawab `401 TOKEN_EXPIRED` dan setiap kartu menampilkan pesannya sendiri: "Gagal memuat ringkasan.", "Gagal memuat data: Token kedaluwarsa", dan seterusnya. Pengguna tidak pernah diarahkan ke halaman login — halaman dashboard hanya jadi penuh tulisan merah sampai ia menekan logout manual.
+
+Penyebabnya `apiClient` hanya menyisipkan header `Authorization`; tidak ada penanganan 401 sama sekali. Backend sebenarnya sudah menyediakan `POST /auth/refresh`, tapi belum dipakai frontend.
+
+Perbaikan (tanpa menyentuh backend):
+
+| File | Perubahan |
+| :--- | :--- |
+| `features/auth/session-end.ts` | modul baru: `endSession()` idempoten (hapus token + cookie), `subscribeSessionEnd()`, `resetSessionEndState()` |
+| `features/auth/components/session-guard.tsx` | modul baru: timer dari `expiresAt` + cek ulang saat tab kembali aktif, lalu `queryClient.clear()` dan `router.replace("/login?reason=expired")` |
+| `lib/api-client.ts` | interceptor response memanggil `endSession()` pada 401, kecuali `/auth/login` dan `/auth/refresh` |
+| `app/(app)/layout.tsx` | memasang `<SessionGuard />` di dalam `AppShell` |
+| `app/(auth)/login/page.tsx` | membaca `?reason=expired` dan meneruskan notice ke form |
+| `features/auth/components/login-form.tsx` | menampilkan notice "Sesi Anda berakhir. Silakan masuk kembali…" |
+| `features/auth/hooks/use-login.ts` | `resetSessionEndState()` agar tab yang sama bisa login ulang dan tetap kena auto-logout berikutnya |
+
+Kenapa dua jalur (timer **dan** 401): timer menangkap kasus pengguna diam di satu halaman tanpa request baru, sedangkan 401 menangkap kasus token dicabut di server walau `expiresAt` masih jauh.
+
+Diuji lewat browser (4 skenario):
+
+| Skenario | Hasil |
+| :--- | :--- |
+| A. `expiresAt` dipersingkat jadi 4 detik | otomatis pindah ke `/login?reason=expired`, token & cookie terhapus, notice tampil |
+| B. `accessToken` dirusak (401 dari backend) | idem, tanpa perlu menunggu timer |
+| C. Login ulang setelah auto-logout | masuk ke `/dashboard`, `/violations` normal, badge 12, tanpa pesan error |
+| C2. Kedaluwarsa kedua di tab yang sama | auto-logout tetap bekerja (membuktikan `resetSessionEndState` benar) |
+| D. Password salah | tetap di `/login` dengan pesan "Username atau password salah.", **tidak** memicu auto-logout |
+
+Catatan: frontend masih **belum** memakai `POST /auth/refresh`. Auto-logout ini sengaja dipilih karena lebih sederhana dan pasti benar; kalau nanti ingin sesi panjang tanpa login ulang, refresh token bisa ditambahkan di titik yang sama (`endSession` tinggal diganti alur refresh).
 
 ### 7.3 `predicted_utilization_pct` bertipe float
 
@@ -355,4 +394,5 @@ git worktree remove ..\ahm-backend-pending
 - Kode frontend siap di-commit dan di-PR ke `develop`.
 - **Jangan merge PR ini sebelum PR backend (`feat/occupancy-forecast` → `develop`) masuk.** Kalau frontend merge lebih dulu, halaman Pelanggaran dan Prediksi akan 404 di `develop`.
 - Tiga catatan yang perlu keputusan tim backend: **7.1** (agregat prediksi mati bila satu zona kosong), **7.2** (config drift shift malam — frontend masih memakai jam hardcode), **7.3** (tipe float). Yang paling mendesak **7.2**, karena dampaknya diam-diam: tidak ada error, hanya angka yang berbeda dari yang dipikirkan backend.
-- Tiga temuan UX dari review browser sudah diperbaiki di branch ini: badge sidebar (7.2a), total batang chart (7.2b), skala sumbu kanan (7.2c). Setelah perbaikan: badge sidebar = 12 = KPI Total, dan jumlah label batang chart = 12.
+- Empat temuan UX dari review browser sudah diperbaiki di branch ini: badge sidebar (7.2a), total batang chart (7.2b), skala sumbu kanan (7.2c), dan auto-logout saat token kedaluwarsa (7.2d). Setelah perbaikan: badge sidebar = 12 = KPI Total, jumlah label batang chart = 12, dan sesi habis langsung diarahkan ke `/login` dengan keterangan, bukan menampilkan "Gagal memuat…" di tiap kartu.
+- `POST /auth/refresh` belum dipakai frontend. Auto-logout dipilih dulu karena paling sederhana; kalau nanti perlu sesi panjang tanpa login ulang, alur refresh bisa ditambahkan di titik yang sama.

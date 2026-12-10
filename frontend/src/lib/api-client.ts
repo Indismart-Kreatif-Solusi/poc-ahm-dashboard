@@ -1,6 +1,7 @@
 import axios, { type AxiosError } from "axios";
 
 import { getSession } from "@/features/auth/session";
+import { endSession } from "@/features/auth/session-end";
 import { ApiError } from "@/lib/api/errors";
 import type { ApiErrorCode, ApiErrorDetail } from "@/lib/api/types";
 import { API_URL } from "@/lib/constants";
@@ -42,12 +43,27 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
+// Endpoint yang 401-nya bukan tanda sesi kedaluwarsa. Login gagal memakai
+// `INVALID_CREDENTIALS`, jadi tidak boleh memicu logout otomatis.
+const AUTH_EXEMPT_PATHS = ["/auth/login", "/auth/refresh"];
+
+function isAuthExempt(url?: string) {
+  return Boolean(url && AUTH_EXEMPT_PATHS.some((path) => url.includes(path)));
+}
+
 // Response: ubah semua error jadi ApiError dengan kode dari kontrak.
 apiClient.interceptors.response.use(
   (response) => response,
   (error: AxiosError<ErrorPayload>) => {
     const status = error.response?.status;
     const payload = error.response?.data;
+
+    // 401 di luar login/refresh berarti sesi tidak berlaku lagi (token
+    // kedaluwarsa atau dicabut di server). Sesi lokal diakhiri di sini, lalu
+    // `SessionGuard` yang mengarahkan ke /login.
+    if (status === 401 && !isAuthExempt(error.config?.url)) {
+      endSession("expired");
+    }
 
     if (error.code === "ECONNABORTED") {
       return Promise.reject(new ApiError("Permintaan timeout.", { code: "NETWORK_ERROR", status }));
