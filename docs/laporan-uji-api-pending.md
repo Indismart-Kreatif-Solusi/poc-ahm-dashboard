@@ -164,9 +164,9 @@ Tidak ada file backend yang diubah, dan `.env.local` (yang menunjuk ke port 8001
 
 ---
 
-## 7. Temuan untuk tim backend
+## 7. Temuan
 
-Ini bukan bug frontend, tapi perlu diputuskan sebelum merge.
+Dua catatan pertama perlu keputusan bersama tim backend sebelum merge. Dua sisanya sekadar informasi agar tidak salah dibaca sebagai bug.
 
 ### 7.1 Prediksi agregat hilang bila satu zona belum punya riwayat
 
@@ -189,13 +189,40 @@ Di UI hasilnya: kartu "Prediksi Puncak" menampilkan "Belum ada prediksi puncak u
 
 Opsi yang bisa dipilih tim backend: (a) abaikan zona tanpa riwayat lalu tandai `forecasted_zones < total_zones` (field ini sudah dikirim), atau (b) biarkan seperti sekarang dan frontend menampilkan keterangan tambahan. **Frontend saat ini aman untuk keduanya.**
 
-### 7.2 `shift` selalu `null`
+### 7.2 Frontend mengabaikan `shift`, memakai jam hardcode
 
-`VIOLATIONS_NIGHT_SHIFT_START` / `VIOLATIONS_NIGHT_SHIFT_END` tidak diisi di `backend/.env`, jadi `violations_night_shift` bernilai `None` dan `series[].shift` selalu `null` (diverifikasi: 0 dari 155 bucket terisi pada `period=last_7_days`). Legenda "Shift malam" di dashboard karena itu belum menandai apa pun. Perlu diputuskan jadwal shift-nya, atau legendanya disembunyikan selama `shift` kosong.
+`VIOLATIONS_NIGHT_SHIFT_START` / `VIOLATIONS_NIGHT_SHIFT_END` tidak diisi di `backend/.env`, jadi `violations_night_shift` bernilai `None` dan `series[].shift` **selalu `null`** (diverifikasi: 0 dari 155 bucket terisi pada `period=last_7_days`).
+
+Tapi blok "Shift malam" di grafik **tetap tergambar**, karena frontend tidak membaca field itu sama sekali. Di `frontend/src/features/violations/utils.ts` jamnya dipatok konstanta:
+
+```ts
+const NIGHT_SHIFT_START_HOUR = 22;
+const NIGHT_SHIFT_END_HOUR = 5;
+
+export const isNightHour = (iso: string) => {
+  const hour = hourOf(iso);
+  return hour >= NIGHT_SHIFT_START_HOUR || hour <= NIGHT_SHIFT_END_HOUR;
+};
+```
+
+Tidak ada satu baris pun di `frontend/src/features/violations/` yang membaca `bucket.shift`. Akibatnya muncul **config drift**: kalau tim backend nanti mengisi `VIOLATIONS_NIGHT_SHIFT_START=22:00` dan `VIOLATIONS_NIGHT_SHIFT_END=06:00`, backend akan menandai 22:00–06:00, sementara grafik tetap menggambar 22:00–05:00. Tidak ada yang error — angkanya hanya diam-diam berbeda.
+
+Ini **perilaku lama, bukan dari commit ini** (file `utils.ts` tidak diubah oleh integrasi Pelanggaran/Prediksi). Dua opsi:
+
+- **(a) Backend mengisi `VIOLATIONS_NIGHT_SHIFT_*`**, lalu frontend diubah membaca `bucket.shift` dan membuang konstanta hardcode. Ini yang paling benar, karena jadwal shift jadi satu sumber kebenaran.
+- **(b) Backend tidak memakai fitur shift**, lalu konstanta di frontend dihapus dan blok "Shift malam" tidak digambar sama sekali.
+
+Yang **jangan** dibiarkan: keduanya jalan sendiri-sendiri seperti sekarang.
 
 ### 7.3 `predicted_utilization_pct` bertipe float
 
 Contoh: `1.6`, bukan `2`. Frontend membulatkan saat menampilkan (`Math.round`), jadi tidak masalah — hanya perlu diketahui kalau ada konsumen lain yang mengharapkan integer.
+
+### 7.4 Donut okupansi 100% di satu zona — artefak data uji
+
+Selama pengujian, donut "Okupansi per Zona" menampilkan `Ramp Masuk 100,0%` dan sisanya `0,0%`. Ini **bukan bug**, melainkan karena 45 baris `people_flow` yang dipakai menguji semuanya saya insert dengan `zone_id = 2` (Ramp Masuk). Dengan data produksi yang tersebar antar zona, komposisinya akan normal.
+
+Hal yang sama berlaku untuk kartu **"Peta Area — Kepadatan"** di Dashboard: angkanya (Area Tengah 92%, Ramp Masuk 87%) masih **mock**, karena `/map` belum ada di backend. Jadi dua kartu yang bersebelahan bisa terlihat tidak sinkron — satu dari API, satu dari mock. Ini akan selesai setelah `/map` tersedia.
 
 ---
 
@@ -289,4 +316,4 @@ git worktree remove ..\ahm-backend-pending
 
 - Kode frontend siap di-commit dan di-PR ke `develop`.
 - **Jangan merge PR ini sebelum PR backend (`feat/occupancy-forecast` → `develop`) masuk.** Kalau frontend merge lebih dulu, halaman Pelanggaran dan Prediksi akan 404 di `develop`.
-- Tiga hal di bagian 7 sebaiknya diputuskan bersama tim backend sebelum keduanya merge.
+- Empat catatan di bagian 7 sebaiknya diputuskan bersama tim backend sebelum keduanya merge. Yang paling mendesak **7.2** (config drift shift malam), karena dampaknya diam-diam: tidak ada error, hanya angka yang berbeda dari yang dipikirkan backend.
