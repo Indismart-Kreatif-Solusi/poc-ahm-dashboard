@@ -15,11 +15,11 @@
 | Endpoint baru yang diuji | **6** — semuanya `200` |
 | Endpoint tersebut di `develop` | **404** (belum ada) — sudah dikonfirmasi dengan token `develop` sendiri |
 | Mismatch kontrak ditemukan | **9 field** di 2 modul |
-| File frontend diubah | **24** (semuanya di `frontend/src`) |
+| File frontend diubah | **26** (semuanya di `frontend/src`) |
 | `tsc --noEmit` / `eslint` | bersih, 0 error |
 | Uji E2E browser (login → 7 halaman) | **0 exception, 0 console error, 0 HTTP error, 0 teks rusak** |
 | Endpoint Pelanggaran/Prediksi terpanggil dari UI | semua `200`, angka di layar cocok dengan respons API |
-| Temuan UX dari review manual | **4** (badge sidebar, total batang chart, skala sumbu kanan, auto-logout saat token habis) — semuanya sudah diperbaiki dan diukur ulang |
+| Temuan UX dari review manual | **5** (badge sidebar, total batang chart, skala sumbu kanan, auto-logout, shift malam hardcode) — semuanya sudah diperbaiki dan diukur ulang |
 
 Kesimpulan: **kontrak Pelanggaran (V1–V3) dan Prediksi (P1–P3) layak disambungkan.** Yang perlu dibereskan bukan backend, melainkan asumsi tipe di frontend — banyak field yang di mock selalu terisi, ternyata boleh `null`.
 
@@ -128,7 +128,7 @@ Semua mismatch di bawah **tidak terlihat saat mode mock** karena mock selalu men
 | `summary.top_camera` | objek wajib | idem | idem |
 | `summary.rate_per_1000_entries.value` | `number` | `null` bila `entries = 0` | jadi `number \| null` |
 | `timeseries.summary.peak` | objek wajib | `null` bila semua bucket 0 | jadi `... \| null`; caption menampilkan "—" |
-| `timeseries.series[].shift` | `string` | `null` bila jadwal shift malam tidak dikonfigurasi | jadi `string \| null` |
+| `timeseries.series[].shift` | `string` | `null` bila jadwal shift malam tidak dikonfigurasi | jadi `"shift_night" \| null` |
 
 ### 5.2 Prediksi
 
@@ -177,6 +177,9 @@ Dari review manual di browser, tiga hal berikut juga dirapikan:
 | `app/(auth)/login/page.tsx` | notice `?reason=expired` |
 | `features/auth/components/login-form.tsx` | menampilkan notice sesi berakhir |
 | `features/auth/hooks/use-login.ts` | reset state auto-logout setelah login ulang |
+| `features/violations/utils.ts` | konstanta shift malam hardcode dihapus, diganti `isNightShift(bucket)` |
+| `features/violations/types.ts` | tipe `shift` diperketat jadi `"shift_night" \| null` |
+| `features/violations/components/violations-hourly-chart.tsx` | blok "Shift malam" membaca `bucket.shift` dari backend |
 
 Tidak ada file backend yang diubah, dan `.env.local` (yang menunjuk ke port 8001 selama pengujian) tetap masuk `.gitignore`.
 
@@ -184,7 +187,7 @@ Tidak ada file backend yang diubah, dan `.env.local` (yang menunjuk ke port 8001
 
 ## 7. Temuan
 
-Tiga catatan pertama perlu keputusan bersama tim backend sebelum merge. Empat berikutnya (7.2a–7.2d) adalah temuan dari review manual di browser dan sudah diperbaiki di branch ini. Dua sisanya sekadar informasi agar tidak salah dibaca sebagai bug.
+Tiga catatan pertama perlu keputusan bersama tim backend sebelum merge. Lima berikutnya (7.2–7.2d) adalah temuan dari review manual di browser dan sudah diperbaiki di branch ini. Dua sisanya sekadar informasi agar tidak salah dibaca sebagai bug.
 
 ### 7.1 Prediksi agregat hilang bila satu zona belum punya riwayat
 
@@ -207,9 +210,9 @@ Di UI hasilnya: kartu "Prediksi Puncak" menampilkan "Belum ada prediksi puncak u
 
 Opsi yang bisa dipilih tim backend: (a) abaikan zona tanpa riwayat lalu tandai `forecasted_zones < total_zones` (field ini sudah dikirim), atau (b) biarkan seperti sekarang dan frontend menampilkan keterangan tambahan. **Frontend saat ini aman untuk keduanya.**
 
-### 7.2 Frontend mengabaikan `shift`, memakai jam hardcode
+### 7.2 Frontend mengabaikan `shift`, memakai jam hardcode (sudah diperbaiki)
 
-`VIOLATIONS_NIGHT_SHIFT_START` / `VIOLATIONS_NIGHT_SHIFT_END` tidak diisi di `backend/.env`, jadi `violations_night_shift` bernilai `None` dan `series[].shift` **selalu `null`** (diverifikasi: 0 dari 155 bucket terisi pada `period=last_7_days`).
+`VIOLATIONS_NIGHT_SHIFT_START` / `VIOLATIONS_NIGHT_SHIFT_END` tidak diisi di `backend/.env`, jadi `violations_night_shift` bernilai `None` dan `series[].shift` **selalu `null`** (diverifikasi: 0 dari 16 bucket pada `granularity=hour`, dan 0 dari 1 pada `granularity=day`).
 
 Tapi blok "Shift malam" di grafik **tetap tergambar**, karena frontend tidak membaca field itu sama sekali. Di `frontend/src/features/violations/utils.ts` jamnya dipatok konstanta:
 
@@ -223,14 +226,21 @@ export const isNightHour = (iso: string) => {
 };
 ```
 
-Tidak ada satu baris pun di `frontend/src/features/violations/` yang membaca `bucket.shift`. Akibatnya muncul **config drift**: kalau tim backend nanti mengisi `VIOLATIONS_NIGHT_SHIFT_START=22:00` dan `VIOLATIONS_NIGHT_SHIFT_END=06:00`, backend akan menandai 22:00–06:00, sementara grafik tetap menggambar 22:00–05:00. Tidak ada yang error — angkanya hanya diam-diam berbeda.
+Tidak ada satu baris pun di `frontend/src/features/violations/` yang membaca `bucket.shift`. Akibatnya muncul **config drift**: penanda shift dihitung di dua tempat yang tidak saling tahu. Contohnya kalau backend diisi `START=22:00 END=05:00`, backend menandai 22:00–04:59 sementara frontend masih ikut jam 05:00; kalau diisi `START=23:00`, frontend masih ikut jam 22:00. Tidak ada yang error — hanya diam-diam berbeda.
 
-Ini **perilaku lama, bukan dari commit ini** (file `utils.ts` tidak diubah oleh integrasi Pelanggaran/Prediksi). Dua opsi:
+**Perbaikan (dipilih opsi a): frontend membaca kontrak, backend tidak disentuh.**
 
-- **(a) Backend mengisi `VIOLATIONS_NIGHT_SHIFT_*`**, lalu frontend diubah membaca `bucket.shift` dan membuang konstanta hardcode. Ini yang paling benar, karena jadwal shift jadi satu sumber kebenaran.
-- **(b) Backend tidak memakai fitur shift**, lalu konstanta di frontend dihapus dan blok "Shift malam" tidak digambar sama sekali.
+| File | Perubahan |
+| :--- | :--- |
+| `features/violations/utils.ts` | konstanta `NIGHT_SHIFT_*` dan `isNightHour()` dihapus, diganti `isNightShift(bucket)` yang membaca `bucket.shift === "shift_night"` |
+| `features/violations/types.ts` | tipe `shift` diperketat dari `string \| null` menjadi `"shift_night" \| null` |
+| `features/violations/components/violations-hourly-chart.tsx` | `nightRows` memakai `series.filter(isNightShift)` |
 
-Yang **jangan** dibiarkan: keduanya jalan sendiri-sendiri seperti sekarang. Keputusan ini belum diambil, jadi `utils.ts` **belum** disentuh.
+`<ReferenceArea>` "Shift malam" **tidak diubah** — begitu backend mengisi `VIOLATIONS_NIGHT_SHIFT_START`/`_END`, blok hijau langsung muncul tanpa perlu mengubah frontend lagi. Itu bukti kontraknya benar-benar tersambung.
+
+**Konsekuensi yang disepakati:** selama API masih dummy (`shift: null` di semua bucket), blok hijau **tidak muncul**. Itu memang data apa adanya — backend menyatakan belum ada jadwal shift, dan frontend tidak lagi mengarang jamnya sendiri.
+
+Verifikasi: `granularity=hour` 16 bucket dengan `shift_non_null = 0`, `granularity=day` 1 bucket `shift_non_null = 0`. Di `/dashboard` label "Shift malam" tidak ada, batang tetap 10 dengan label `2,3,2,3,2` + `2,3,2,3,2`, dan tidak ada pesan error.
 
 ### 7.2a Badge sidebar memakai angka mock (sudah diperbaiki)
 
@@ -393,6 +403,7 @@ git worktree remove ..\ahm-backend-pending
 
 - Kode frontend siap di-commit dan di-PR ke `develop`.
 - **Jangan merge PR ini sebelum PR backend (`feat/occupancy-forecast` → `develop`) masuk.** Kalau frontend merge lebih dulu, halaman Pelanggaran dan Prediksi akan 404 di `develop`.
-- Tiga catatan yang perlu keputusan tim backend: **7.1** (agregat prediksi mati bila satu zona kosong), **7.2** (config drift shift malam — frontend masih memakai jam hardcode), **7.3** (tipe float). Yang paling mendesak **7.2**, karena dampaknya diam-diam: tidak ada error, hanya angka yang berbeda dari yang dipikirkan backend.
-- Empat temuan UX dari review browser sudah diperbaiki di branch ini: badge sidebar (7.2a), total batang chart (7.2b), skala sumbu kanan (7.2c), dan auto-logout saat token kedaluwarsa (7.2d). Setelah perbaikan: badge sidebar = 12 = KPI Total, jumlah label batang chart = 12, dan sesi habis langsung diarahkan ke `/login` dengan keterangan, bukan menampilkan "Gagal memuat…" di tiap kartu.
+- Dua catatan yang masih perlu keputusan tim backend: **7.1** (agregat prediksi mati bila satu zona kosong) dan **7.3** (tipe float `predicted_utilization_pct`). **7.2 sudah selesai** — frontend kini membaca `bucket.shift`, jadi tidak ada lagi jam shift hardcode.
+- Lima temuan dari review browser sudah diperbaiki di branch ini: shift malam hardcode (7.2), badge sidebar (7.2a), total batang chart (7.2b), skala sumbu kanan (7.2c), dan auto-logout saat token kedaluwarsa (7.2d). Setelah perbaikan: badge sidebar = 12 = KPI Total, jumlah label batang chart = 12, dan sesi habis langsung diarahkan ke `/login` dengan keterangan, bukan menampilkan "Gagal memuat…" di tiap kartu.
+- Blok hijau "Shift malam" di grafik Dashboard **belum tampil** selama API masih dummy (`shift: null`). Itu perilaku yang benar, bukan regresi: backend menyatakan belum ada jadwal shift. Begitu `VIOLATIONS_NIGHT_SHIFT_START`/`_END` diisi di backend, blok itu muncul sendiri tanpa mengubah frontend.
 - `POST /auth/refresh` belum dipakai frontend. Auto-logout dipilih dulu karena paling sederhana; kalau nanti perlu sesi panjang tanpa login ulang, alur refresh bisa ditambahkan di titik yang sama.

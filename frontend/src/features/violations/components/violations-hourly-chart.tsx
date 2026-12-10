@@ -26,7 +26,7 @@ import {
   bucketLabel,
   formatTopZones,
   isMidnight,
-  isNightHour,
+  isNightShift,
   peakOf,
   tickLabel,
   totalOf,
@@ -97,7 +97,10 @@ function ViolationsChartBody({ data }: { data: ViolationsTimeseries }) {
     peak: peakOf(bucket),
   }));
 
-  const nightRows = hourly ? series.filter((bucket) => isNightHour(bucket.bucket_start)) : [];
+  // Penanda shift malam berasal dari backend (`bucket.shift`). Bila backend
+  // belum mengonfigurasi jadwalnya, daftar ini kosong dan blok hijau tidak
+  // digambar - frontend tidak lagi menebak jamnya sendiri.
+  const nightRows = hourly ? series.filter(isNightShift) : [];
   const nightStart = nightRows[0]?.bucket_start;
   const nightEnd = nightRows[nightRows.length - 1]?.bucket_start;
   const midnight = hourly

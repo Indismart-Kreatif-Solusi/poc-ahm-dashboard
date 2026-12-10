@@ -47,7 +47,7 @@ export type ViolationBucket = {
    * `null` bila di luar jendela, granularitas `day`, atau jadwal shift belum
    * dikonfigurasi di backend (`VIOLATIONS_NIGHT_SHIFT_*`).
    */
-  shift: string | null;
+  shift: "shift_night" | null;
 };
 
 export type ViolationsTimeseriesSummary = {
