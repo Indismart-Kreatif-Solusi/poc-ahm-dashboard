@@ -1,27 +1,22 @@
-import type { AppShellData, AppShellDto, NavigationBadges } from "@/features/app-shell/types";
+import type { AppShellData, AppShellDto } from "@/features/app-shell/types";
 import { asMock } from "@/lib/api/mock";
 import { fetchWithMock } from "@/lib/fetcher";
 import mockAppShell from "@/mocks/app-shell.json";
-import mockBadges from "@/mocks/navigation-badges.json";
 
 const APP_SHELL_ENDPOINT = "/app-shell";
-const NAVIGATION_BADGES_ENDPOINT = "/navigation/badges";
 
 /**
- * Data layout (identitas aplikasi, header, badge menu).
+ * Data layout (identitas aplikasi dan header).
  *
- * Identitas pengguna tidak lagi diambil di sini: sidebar memakai `useAuthMe()`
+ * Identitas pengguna tidak diambil di sini: sidebar memakai `useAuthMe()`
  * langsung, supaya halaman Pengaturan dan sidebar berbagi satu cache untuk
  * `GET /auth/me` (tidak ada request dobel).
+ *
+ * Badge menu juga tidak di sini: angkanya berasal dari data pelanggaran
+ * (`useViolationsSummary`), bukan endpoint badge terpisah yang belum ada.
  */
 export async function getAppShell(): Promise<AppShellData> {
-  const [shell, badges] = await Promise.all([
-    fetchWithMock<AppShellDto>(APP_SHELL_ENDPOINT, asMock<AppShellDto>(mockAppShell)),
-    fetchWithMock<NavigationBadges>(
-      NAVIGATION_BADGES_ENDPOINT,
-      asMock<NavigationBadges>(mockBadges),
-    ),
-  ]);
+  const shell = await fetchWithMock<AppShellDto>(APP_SHELL_ENDPOINT, asMock<AppShellDto>(mockAppShell));
 
   return {
     appName: shell.app_name,
@@ -31,6 +26,5 @@ export async function getAppShell(): Promise<AppShellData> {
       description: shell.header.description,
       updatedAt: shell.header.updated_at,
     },
-    navBadges: { violations: badges.violations_today },
   };
 }

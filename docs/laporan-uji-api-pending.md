@@ -15,10 +15,11 @@
 | Endpoint baru yang diuji | **6** — semuanya `200` |
 | Endpoint tersebut di `develop` | **404** (belum ada) — sudah dikonfirmasi dengan token `develop` sendiri |
 | Mismatch kontrak ditemukan | **9 field** di 2 modul |
-| File frontend diubah | **12** (semuanya di `frontend/src`) |
+| File frontend diubah | **17** (semuanya di `frontend/src`) |
 | `tsc --noEmit` / `eslint` | bersih, 0 error |
 | Uji E2E browser (login → 7 halaman) | **0 exception, 0 console error, 0 HTTP error, 0 teks rusak** |
 | Endpoint Pelanggaran/Prediksi terpanggil dari UI | semua `200`, angka di layar cocok dengan respons API |
+| Temuan UX dari review manual | **3** (badge sidebar, total batang chart, skala sumbu kanan) — ketiganya sudah diperbaiki dan diukur ulang |
 
 Kesimpulan: **kontrak Pelanggaran (V1–V3) dan Prediksi (P1–P3) layak disambungkan.** Yang perlu dibereskan bukan backend, melainkan asumsi tipe di frontend — banyak field yang di mock selalu terisi, ternyata boleh `null`.
 
@@ -160,13 +161,23 @@ Bentuk mock `predictions-zones.json` ikut diubah mengikuti DTO backend (objek be
 | `features/prediction/components/prediction-zone-table.tsx` | status/angka `null` → "—" / "Belum ada prediksi" |
 | `mocks/predictions-zones.json` | dibentuk ulang mengikuti DTO backend |
 
+Dari review manual di browser, tiga hal berikut juga dirapikan:
+
+| File | Perubahan |
+| :--- | :--- |
+| `components/layout/sidebar-content.tsx` | badge menu "Pelanggaran" diambil dari V1 (`useViolationsSummary`), bukan dari `/navigation/badges` yang belum ada — angka sidebar dan kartu KPI kini selalu sama |
+| `features/app-shell/services/app-shell-service.ts` | berhenti memanggil `/navigation/badges`; `navBadges` dihapus dari `AppShellData` |
+| `features/app-shell/types.ts` | `NavigationBadges` dihapus |
+| `mocks/navigation-badges.json` | dihapus (tidak ada pemakai lagi) |
+| `features/violations/components/violations-vs-entries-chart.tsx` | bucket 00:00–05:00 tidak lagi dibuang, dan batas atas sumbu kanan jadi adaptif |
+
 Tidak ada file backend yang diubah, dan `.env.local` (yang menunjuk ke port 8001 selama pengujian) tetap masuk `.gitignore`.
 
 ---
 
 ## 7. Temuan
 
-Dua catatan pertama perlu keputusan bersama tim backend sebelum merge. Dua sisanya sekadar informasi agar tidak salah dibaca sebagai bug.
+Tiga catatan pertama perlu keputusan bersama tim backend sebelum merge. Tiga berikutnya (7.2a–7.2c) adalah temuan dari review manual di browser dan sudah diperbaiki di branch ini. Dua sisanya sekadar informasi agar tidak salah dibaca sebagai bug.
 
 ### 7.1 Prediksi agregat hilang bila satu zona belum punya riwayat
 
@@ -212,7 +223,25 @@ Ini **perilaku lama, bukan dari commit ini** (file `utils.ts` tidak diubah oleh 
 - **(a) Backend mengisi `VIOLATIONS_NIGHT_SHIFT_*`**, lalu frontend diubah membaca `bucket.shift` dan membuang konstanta hardcode. Ini yang paling benar, karena jadwal shift jadi satu sumber kebenaran.
 - **(b) Backend tidak memakai fitur shift**, lalu konstanta di frontend dihapus dan blok "Shift malam" tidak digambar sama sekali.
 
-Yang **jangan** dibiarkan: keduanya jalan sendiri-sendiri seperti sekarang.
+Yang **jangan** dibiarkan: keduanya jalan sendiri-sendiri seperti sekarang. Keputusan ini belum diambil, jadi `utils.ts` **belum** disentuh.
+
+### 7.2a Badge sidebar memakai angka mock (sudah diperbaiki)
+
+Sidebar menampilkan **19** dari `/navigation/badges` (mock `navigation-badges.json`), sementara kartu "Total Pelanggaran" di halaman yang sama menampilkan **12** dari V1. Endpoint badge memang belum ada di backend.
+
+Perbaikan: badge kini dihitung dari `useViolationsSummary({ period: "today" })` — query yang sama dengan kartu KPI, jadi angkanya otomatis identik dan tidak ada request tambahan. Pemanggilan `/navigation/badges` beserta mock-nya dihapus. Kalau nanti endpoint badge resmi dibuat (mis. karena ingin juga menampilkan `cameras_offline`), tinggal pindahkan sumbernya kembali.
+
+### 7.2b Total batang chart bisa berbeda dengan KPI (sudah diperbaiki)
+
+`buildRows()` di `violations-vs-entries-chart.tsx` menyaring `hourOf(bucket_start) >= OPEN_HOUR` (06:00). Selama tidak ada pelanggaran dini hari angkanya kebetulan cocok, tapi begitu ada pelanggaran 00:00–05:00, batangnya hilang dari chart dan jumlah batang tidak lagi sama dengan kartu Total Pelanggaran.
+
+Perbaikan: semua bucket pada hari itu digambar; `OPEN_HOUR`/`CLOSE_HOUR` sekarang hanya dipakai untuk padding ujung kanan sumbu X (tetap penuh sampai 22:00). Verifikasi: 10 label batang `2,3,2,3,2` + `2,3,2,3,2` = **12**, sama dengan V1 `total: 12`.
+
+### 7.2c Garis "orang masuk" menempel di dasar (sudah diperbaiki)
+
+Sumbu kanan dipaksa `domain={[0, Math.ceil(dataMax / 200) * 200]}`. Angka 200 masuk akal untuk data produksi, tapi pada data uji (maks 10 orang/jam) sumbu jadi 0–200 sehingga garis entries praktis rata di dasar dan tidak terbaca.
+
+Perbaikan: batas atas dihitung `niceEntriesMax()` — langkah adaptif `[1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10] × 10^n`, minimum 5. Contoh: maks 10 → 10, maks 266 → 300, maks 3.412 → 4.000. Sumbu kanan `/violations` kini `0 / 3 / 6 / 10` dan kurva arus masuk terlihat penuh.
 
 ### 7.3 `predicted_utilization_pct` bertipe float
 
@@ -266,6 +295,15 @@ Angka di layar dibandingkan langsung dengan respons API:
 | Dashboard | 24 jam terakhir **12** · Puncak **07:00 (3)** · Terbanyak Area Tengah 7, Blok Utara 2, Ramp Masuk 1 | V2 `summary` |
 | Dashboard | Prediksi Okupansi "Belum ada prediksi puncak untuk periode ini" | P1 `null` |
 
+Setelah tiga perbaikan UX (bagian 7.2a–7.2c), diukur ulang langsung dari DOM halaman `/violations`:
+
+| Yang diukur | Hasil | Nilai API |
+| :--- | :--- | :--- |
+| Badge "Pelanggaran" di sidebar | **12** | V1 `total: 12` |
+| Label batang chart per jam | `2,3,2,3,2` + `2,3,2,3,2` = **12** | V2 jumlah `total` hari itu = **12** |
+| Tick sumbu kanan (orang masuk) | **0 / 3 / 6 / 10** | maks `entries` = **10** |
+| Tick sumbu X | 00:00 → 22:00 (bucket dini hari ikut, bukan dipotong) | 15 bucket hari itu |
+
 Halaman lain diuji ulang sebagai regresi: **Dashboard, Okupansi, Live View, Peta Area, Pengaturan** — semuanya tetap tampil normal, tanpa error baru. Dua `net::ERR_ABORTED` di Live View dan Peta Area berasal dari stream HLS pihak ketiga (permintaan dibatalkan saat pindah halaman), bukan dari API.
 
 ---
@@ -273,7 +311,7 @@ Halaman lain diuji ulang sebagai regresi: **Dashboard, Okupansi, Live View, Peta
 ## 9. Keterbatasan yang masih terlihat
 
 1. **Timestamp header masih mock.** Header semua halaman menampilkan "Senin, 16 Nov 2026 · 16:35 WIB" karena `lib/clock.ts` membekukan waktu selama `USE_MOCK=true`, sementara data Pelanggaran/Prediksi sudah asli (10 Des 2026). Akan selesai sendiri setelah `/app-shell` ada dan `USE_MOCK=false`. Selama pengujian ini sengaja dibiarkan agar halaman yang masih mock tetap konsisten.
-2. **Endpoint lain masih mock.** `/map`, `/detections`, `/app-shell`, `/navigation/badges`, `/cameras/{id}/stream` belum ada di backend mana pun, jadi Peta Area, Riwayat Deteksi, badge menu (angka "19"), dan snapshot pelanggaran masih memakai data mock.
+2. **Endpoint lain masih mock.** `/map`, `/detections`, `/app-shell`, `/cameras/{id}/stream` belum ada di backend mana pun, jadi Peta Area, Riwayat Deteksi, dan snapshot pelanggaran masih memakai data mock. Badge menu "Pelanggaran" **tidak lagi** mock — angkanya dari V1 (lihat 7.2a).
 3. **Galeri snapshot Pelanggaran kosong.** Endpoint snapshot belum ada; backend hanya menyimpan `description`.
 4. **Backend pending harus jalan di port 8001.** Kalau diarahkan ke 8000 (`develop`), keenam endpoint 404 dan halaman akan error — bukan fallback ke mock, karena path-nya sudah masuk `INTEGRATED_PATH_PATTERNS`.
 5. **Belum ada tes otomatis.** Verifikasi masih manual + skrip E2E sementara di luar repo. Kalau endpoint ini segera merge, layak ditambah smoke test di CI.
@@ -316,4 +354,5 @@ git worktree remove ..\ahm-backend-pending
 
 - Kode frontend siap di-commit dan di-PR ke `develop`.
 - **Jangan merge PR ini sebelum PR backend (`feat/occupancy-forecast` → `develop`) masuk.** Kalau frontend merge lebih dulu, halaman Pelanggaran dan Prediksi akan 404 di `develop`.
-- Empat catatan di bagian 7 sebaiknya diputuskan bersama tim backend sebelum keduanya merge. Yang paling mendesak **7.2** (config drift shift malam), karena dampaknya diam-diam: tidak ada error, hanya angka yang berbeda dari yang dipikirkan backend.
+- Tiga catatan yang perlu keputusan tim backend: **7.1** (agregat prediksi mati bila satu zona kosong), **7.2** (config drift shift malam — frontend masih memakai jam hardcode), **7.3** (tipe float). Yang paling mendesak **7.2**, karena dampaknya diam-diam: tidak ada error, hanya angka yang berbeda dari yang dipikirkan backend.
+- Tiga temuan UX dari review browser sudah diperbaiki di branch ini: badge sidebar (7.2a), total batang chart (7.2b), skala sumbu kanan (7.2c). Setelah perbaikan: badge sidebar = 12 = KPI Total, dan jumlah label batang chart = 12.

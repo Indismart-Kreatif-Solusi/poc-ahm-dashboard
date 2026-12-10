@@ -13,22 +13,15 @@ export type AppShellDto = {
 /** `GET /auth/me` — pengguna yang sedang login (dipakai sidebar). */
 export type { AuthMe } from "@/features/auth/types";
 
-/** `GET /navigation/badges` — angka kecil di menu sidebar. */
-export type NavigationBadges = {
-  violations_today: number;
-  cameras_offline: number;
-};
-
 /* ------------------------------------------------------------------ */
 /* View model — dipakai komponen layout                                */
 /* ------------------------------------------------------------------ */
 
-/** Hanya menu yang punya badge di kontrak. */
+/** Hanya menu yang punya badge. Angkanya dari data pelanggaran (V1). */
 export type NavBadgeKey = "violations";
 
 export type AppShellData = {
   appName: string;
   appSubtitle: string;
   header: { title: string; description: string; updatedAt: string };
-  navBadges: Record<NavBadgeKey, number>;
 };
