@@ -1,5 +1,6 @@
 import type {
   PredictionZone,
+  PredictionZoneDto,
   PredictionsSummary,
   PredictionsTimeseries,
 } from "@/features/prediction/types";
@@ -12,6 +13,25 @@ import mockZones from "@/mocks/predictions-zones.json";
 const SUMMARY_ENDPOINT = "/predictions/summary";
 const TIMESERIES_ENDPOINT = "/predictions/timeseries";
 const ZONES_ENDPOINT = "/predictions/zones";
+
+/**
+ * Ratakan DTO P3 menjadi baris tabel.
+ *
+ * Backend mengirim `predicted_peak` sebagai `{ count, at }` (atau `null` bila
+ * zona tidak punya prediksi), sedangkan tabel memakai dua kolom terpisah.
+ */
+function toPredictionZone(row: PredictionZoneDto): PredictionZone {
+  return {
+    zone: row.zone,
+    capacity: row.capacity,
+    current_count: row.current_count,
+    predicted_peak: row.predicted_peak?.count ?? null,
+    peak_at: row.predicted_peak?.at ?? null,
+    predicted_utilization_pct: row.predicted_utilization_pct,
+    status: row.status,
+    status_label: row.status_label,
+  };
+}
 
 /** P1 — teks "Puncak diperkirakan …" di dashboard (sumber sama dengan halaman Prediksi). */
 export function getPredictionsSummary(params?: QueryInput) {
@@ -32,10 +52,12 @@ export function getPredictionsTimeseries(params?: QueryInput) {
 }
 
 /** P3 — prediksi puncak per zona (tabel halaman Prediksi). */
-export function getPredictionZones(params?: QueryInput) {
-  return fetchWithMock<PredictionZone[]>(
+export async function getPredictionZones(params?: QueryInput) {
+  const rows = await fetchWithMock<PredictionZoneDto[]>(
     ZONES_ENDPOINT,
-    asMock<PredictionZone[]>(mockZones),
+    asMock<PredictionZoneDto[]>(mockZones),
     params,
   );
+
+  return rows.map(toPredictionZone);
 }

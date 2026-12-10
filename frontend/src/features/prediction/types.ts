@@ -7,13 +7,18 @@ import type { OccupancyStatus, ZoneRef } from "@/lib/api";
 export type PredictedPeak = {
   count: number;
   at: string;
-  utilization_pct: number;
+  /** Backend mengirimnya bersama puncak; nullable supaya aman bila absen. */
+  utilization_pct: number | null;
 };
 
 export type PredictionsSummary = {
   date: string;
   capacity: number;
-  predicted_peak: PredictedPeak;
+  /**
+   * `null` bila ada zona yang belum punya riwayat arus; backend sengaja tidak
+   * menghitung agregat setengah-setengah (lihat `total_profile()`).
+   */
+  predicted_peak: PredictedPeak | null;
   zones_over_threshold: {
     threshold_pct: number;
     count: number;
@@ -69,9 +74,26 @@ export type PredictionZone = {
   zone: ZoneRef;
   capacity: number;
   current_count: number;
-  predicted_peak: number;
-  peak_at: string;
-  predicted_utilization_pct: number;
-  status: OccupancyStatus;
-  status_label: string;
+  /** `null` bila zona tidak punya prediksi. */
+  predicted_peak: number | null;
+  /** `null` bila zona tidak punya prediksi. */
+  peak_at: string | null;
+  predicted_utilization_pct: number | null;
+  status: OccupancyStatus | null;
+  status_label: string | null;
+};
+
+/**
+ * Bentuk mentah P3 dari backend: puncak dikirim sebagai satu objek
+ * `{ count, at }`, bukan dua field terpisah. Service meratakannya menjadi
+ * `PredictionZone` supaya tabel tidak perlu tahu bentuk DTO.
+ */
+export type PredictionZoneDto = {
+  zone: ZoneRef;
+  capacity: number;
+  current_count: number;
+  predicted_peak: { count: number; at: string } | null;
+  predicted_utilization_pct: number | null;
+  status: OccupancyStatus | null;
+  status_label: string | null;
 };

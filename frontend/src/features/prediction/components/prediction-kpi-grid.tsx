@@ -68,13 +68,26 @@ export function PredictionKpiGrid({ params, period, onPeriodChange }: Prediction
   return (
     <Grid>
       <DashboardCard title={TITLES[0]} action={periodSelect} fillHeight contentClassName="justify-end">
-        <p className="text-2xl font-semibold text-brand-navy tabular-nums">
-          {formatNumber(peak.count)} orang
-        </p>
-        <p className="text-xs font-medium text-status-warning">
-          pukul {formatClock(peak.at)} · {peak.utilization_pct}% dari kapasitas{" "}
-          {formatNumber(data.capacity)}
-        </p>
+        {peak ? (
+          <>
+            <p className="text-2xl font-semibold text-brand-navy tabular-nums">
+              {formatNumber(peak.count)} orang
+            </p>
+            <p className="text-xs font-medium text-status-warning">
+              pukul {formatClock(peak.at)}
+              {peak.utilization_pct === null
+                ? ""
+                : ` · ${peak.utilization_pct}% dari kapasitas ${formatNumber(data.capacity)}`}
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="text-2xl font-semibold text-muted-foreground">—</p>
+            <p className="text-xs text-muted-foreground">
+              Belum ada prediksi puncak untuk periode ini
+            </p>
+          </>
+        )}
       </DashboardCard>
 
       <DashboardCard title={TITLES[1]} action={periodSelect} fillHeight contentClassName="justify-end">

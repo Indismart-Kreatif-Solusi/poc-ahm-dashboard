@@ -227,7 +227,9 @@ function ViolationsChartBody({ data }: { data: ViolationsTimeseries }) {
         <span className="font-medium text-foreground">{summary.last_24h_total} pelanggaran</span>{" "}
         (hari ini {summary.period_total}) · Puncak{" "}
         <span className="font-medium text-foreground">
-          {bucketLabel(summary.peak.bucket_start, granularity)} ({summary.peak.count})
+          {summary.peak
+            ? `${bucketLabel(summary.peak.bucket_start, granularity)} (${summary.peak.count})`
+            : "—"}
         </span>
         {summary.top_zones.length > 0 && (
           <> · Terbanyak: {formatTopZones(summary.top_zones)}</>

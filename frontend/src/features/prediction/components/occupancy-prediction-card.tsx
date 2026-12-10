@@ -122,7 +122,9 @@ function PredictionChartBody({ timeseries, summary }: PredictionChartBodyProps) 
   const start = rows[0]?.minutes ?? 0;
   const end = rows[rows.length - 1]?.minutes ?? 0;
   const nowMinutes = toMinutes(formatClock(timeseries.now.at));
-  const peakMinutes = toMinutes(formatClock(summary.predicted_peak.at));
+  // P1 boleh mengirim `predicted_peak: null` (model belum punya cukup data).
+  const peak = summary.predicted_peak;
+  const peakMinutes = peak ? toMinutes(formatClock(peak.at)) : null;
 
   // Sumbu Y: kelipatan 1.000 di atas kapasitas
   const yMax = Math.ceil((timeseries.capacity * 1.1) / 1000) * 1000;
@@ -137,9 +139,11 @@ function PredictionChartBody({ timeseries, summary }: PredictionChartBodyProps) 
   return (
     <>
       <p className="text-sm font-semibold text-brand-ungu">
-        Puncak diperkirakan {formatClock(summary.predicted_peak.at)} ·{" "}
-        {formatNumber(summary.predicted_peak.count)} orang (
-        {summary.predicted_peak.utilization_pct}% kapasitas)
+        {peak
+          ? `Puncak diperkirakan ${formatClock(peak.at)} · ${formatNumber(peak.count)} orang${
+              peak.utilization_pct === null ? "" : ` (${peak.utilization_pct}% kapasitas)`
+            }`
+          : "Belum ada prediksi puncak untuk periode ini"}
       </p>
 
       {/* min-h + flex-1: grafik ikut memanjang mengisi kartu, jadi tidak ada
@@ -216,20 +220,22 @@ function PredictionChartBody({ timeseries, summary }: PredictionChartBodyProps) 
                 <PointLabel text={`Sekarang ${formatNumber(timeseries.now.actual)}`} anchor="end" />
               }
             />
-            <ReferenceDot
-              x={peakMinutes}
-              y={summary.predicted_peak.count}
-              r={4}
-              fill="var(--brand-teal)"
-              stroke="var(--card)"
-              strokeWidth={2}
-              label={
-                <PointLabel
-                  text={`${formatClock(summary.predicted_peak.at)} · ${formatNumber(summary.predicted_peak.count)}`}
-                  anchor="middle"
-                />
-              }
-            />
+            {peak && peakMinutes !== null && (
+              <ReferenceDot
+                x={peakMinutes}
+                y={peak.count}
+                r={4}
+                fill="var(--brand-teal)"
+                stroke="var(--card)"
+                strokeWidth={2}
+                label={
+                  <PointLabel
+                    text={`${formatClock(peak.at)} · ${formatNumber(peak.count)}`}
+                    anchor="middle"
+                  />
+                }
+              />
+            )}
           </ComposedChart>
         </ResponsiveContainer>
       </div>

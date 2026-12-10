@@ -21,6 +21,9 @@ const INTEGRATED_PATH_PATTERNS: readonly RegExp[] = [
   /^\/cameras(\/\d+)?$/,
   /^\/cameras\/event-counts$/,
   /^\/occupancy\/(summary|zones|timeseries)$/,
+  // Belum ada di `develop`; tersedia di branch `feat/occupancy-forecast`.
+  /^\/violations\/(summary|timeseries|breakdown)$/,
+  /^\/predictions\/(summary|timeseries|zones)$/,
 ];
 
 /**

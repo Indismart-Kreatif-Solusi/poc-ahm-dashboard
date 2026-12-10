@@ -26,7 +26,8 @@ export function ViolationsKpiCard({
   onPeriodChange,
 }: ViolationsKpiCardProps) {
   // Pelanggaran naik = buruk (merah), turun = baik (hijau)
-  const toneClass = data.change_pct_vs_previous > 0 ? "text-status-danger" : "text-status-safe";
+  const change = data.change_pct_vs_previous;
+  const toneClass = (change ?? 0) > 0 ? "text-status-danger" : "text-status-safe";
 
   // Contoh: "Zona terlarang 11 · Lewat batas aman 8" (jenis dengan count 0 disembunyikan)
   const detail = VIOLATION_SERIES.map((seriesItem) => {
@@ -52,9 +53,13 @@ export function ViolationsKpiCard({
           <p className="text-2xl font-semibold text-brand-navy tabular-nums">
             {formatNumber(data.total)}
           </p>
-          <TrendText value={data.change_pct_vs_previous} className={`mt-1 ${toneClass}`}>
-            {formatDecimal(Math.abs(data.change_pct_vs_previous))}% vs {data.previous_label}
-          </TrendText>
+          {change === null ? (
+            <p className="mt-1 text-xs text-muted-foreground">Belum ada pembanding</p>
+          ) : (
+            <TrendText value={change} className={`mt-1 ${toneClass}`}>
+              {formatDecimal(Math.abs(change))}% vs {data.previous_label}
+            </TrendText>
+          )}
         </div>
         {series.length > 0 && (
           <div className="shrink-0">
