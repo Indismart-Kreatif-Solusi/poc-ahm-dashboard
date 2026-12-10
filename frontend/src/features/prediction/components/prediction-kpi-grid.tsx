@@ -84,7 +84,11 @@ export function PredictionKpiGrid({ params, period, onPeriodChange }: Prediction
           <>
             <p className="text-2xl font-semibold text-muted-foreground">—</p>
             <p className="text-xs text-muted-foreground">
-              Belum ada prediksi puncak untuk periode ini
+              {/* Backend tidak menghitung agregat bila ada zona tanpa riwayat,
+                  jadi sebutkan berapa zona yang sudah punya prediksi. */}
+              {over.forecasted_zones < over.total_zones
+                ? `Belum ada prediksi puncak — baru ${over.forecasted_zones} dari ${over.total_zones} zona punya riwayat.`
+                : "Belum ada prediksi puncak untuk periode ini"}
             </p>
           </>
         )}

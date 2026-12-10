@@ -23,6 +23,14 @@ export type PredictionsSummary = {
     threshold_pct: number;
     count: number;
     total_zones: number;
+    /**
+     * Jumlah zona yang benar-benar punya riwayat untuk diprediksi.
+     *
+     * Bisa lebih kecil dari `total_zones`. Kalau tidak sama, `predicted_peak`
+     * agregat akan `null` (backend menolak menghitung setengah-setengah), jadi
+     * UI memakai angka ini untuk menjelaskan kenapa puncak belum ada.
+     */
+    forecasted_zones: number;
     zones: { id: number; name: string; predicted_utilization_pct: number }[];
   };
   /**

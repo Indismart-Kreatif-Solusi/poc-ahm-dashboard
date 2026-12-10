@@ -210,6 +210,8 @@ Di UI hasilnya: kartu "Prediksi Puncak" menampilkan "Belum ada prediksi puncak u
 
 Opsi yang bisa dipilih tim backend: (a) abaikan zona tanpa riwayat lalu tandai `forecasted_zones < total_zones` (field ini sudah dikirim), atau (b) biarkan seperti sekarang dan frontend menampilkan keterangan tambahan. **Frontend saat ini aman untuk keduanya.**
 
+**Tambahan (audit integrasi):** `forecasted_zones` sebelumnya tidak dibaca frontend sama sekali — pola yang sama dengan `shift` di 7.2. Sekarang field itu dipakai: bila `forecasted_zones < total_zones`, kartu "Prediksi Puncak" menjelaskan "Belum ada prediksi puncak — baru N dari M zona punya riwayat." Jadi meski backend tetap memilih opsi (b), pengguna tahu kenapa puncaknya kosong. Rinciannya di [`audit-integrasi-frontend.md`](./audit-integrasi-frontend.md) bagian 3.1.
+
 ### 7.2 Frontend mengabaikan `shift`, memakai jam hardcode (sudah diperbaiki)
 
 `VIOLATIONS_NIGHT_SHIFT_START` / `VIOLATIONS_NIGHT_SHIFT_END` tidak diisi di `backend/.env`, jadi `violations_night_shift` bernilai `None` dan `series[].shift` **selalu `null`** (diverifikasi: 0 dari 16 bucket pada `granularity=hour`, dan 0 dari 1 pada `granularity=day`).
@@ -419,3 +421,4 @@ Konsekuensi yang sudah diketahui: dengan `.env.local` menunjuk `develop`, halama
 - Blok hijau "Shift malam" di grafik Dashboard **belum tampil** selama API masih dummy (`shift: null`). Itu perilaku yang benar, bukan regresi: backend menyatakan belum ada jadwal shift. Begitu `VIOLATIONS_NIGHT_SHIFT_START`/`_END` diisi di backend, blok itu muncul sendiri tanpa mengubah frontend.
 - `POST /auth/refresh` belum dipakai frontend. Auto-logout dipilih dulu karena paling sederhana; kalau nanti perlu sesi panjang tanpa login ulang, alur refresh bisa ditambahkan di titik yang sama.
 - Environment uji sudah dibongkar (lihat bagian 10): port 8001 mati, schema `ahm_pending` dihapus, worktree `ahm-backend-pending` dihapus, `.env.local` kembali ke `http://localhost:8000/api/v1`. Selama PR backend belum masuk, Pelanggaran & Prediksi akan 404 di lokal.
+- Audit integrasi lengkap ada di [`audit-integrasi-frontend.md`](./audit-integrasi-frontend.md): 15 endpoint sudah nyata, 5 masih mock karena backend belum punya kodenya, 1 field kontrak yang tadinya diabaikan (`forecasted_zones`) sudah diperbaiki, dan 1 bug tertunda (`todayWib()` masih membekukan tanggal 16 Nov 2026) perlu diselesaikan bersamaan dengan integrasi `/detections`.
