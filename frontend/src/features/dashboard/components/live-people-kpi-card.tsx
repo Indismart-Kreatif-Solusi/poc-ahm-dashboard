@@ -2,6 +2,7 @@
 
 import { Activity } from "lucide-react";
 
+import { CardError } from "@/components/shared/card-error";
 import { DashboardCard } from "@/components/shared/dashboard-card";
 import {
   Select,
@@ -54,7 +55,17 @@ export function LivePeopleKpiCard() {
 
   return (
     <DashboardCard title="Live People Count" icon={Activity} action={areaSelect}>
-      {isError && <p className="text-sm text-status-danger">Gagal memuat data live count.</p>}
+      {isError && (
+        <CardError
+          error={
+            (summary.error ?? timeseries.error) ?? new Error("Gagal memuat data live count.")
+          }
+          onRetry={() => {
+            void summary.refetch();
+            void timeseries.refetch();
+          }}
+        />
+      )}
       {!data && !isError && <Skeleton className="h-20 w-full" />}
 
       {data && (

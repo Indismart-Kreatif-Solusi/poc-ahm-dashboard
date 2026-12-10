@@ -174,7 +174,7 @@ export function todayWib(): string {
 
 ---
 
-## 7. Pesan error yang belum informatif
+## 7. Pesan error yang belum informatif (sudah diperbaiki)
 
 Kartu KPI Dashboard (`features/dashboard/components/kpi-cards.tsx`) menampilkan teks tetap tanpa sebab:
 
@@ -191,7 +191,33 @@ Bandingkan dengan halaman Pelanggaran yang menampilkan "Gagal memuat data: Token
 
 Terbukti saat uji setelah bersih-bersih: dengan `.env.local` menunjuk `develop`, Dashboard menampilkan "Gagal memuat ringkasan." dua kali tanpa petunjuk apa pun, sementara halaman Pelanggaran menampilkan "Gagal memuat data: Not Found".
 
-**Usulan:** teruskan `error.message` ke `SummaryFallback` + tombol "Coba lagi" yang memanggil `refetch`. Kecil, tapi membuat kegagalan bisa didiagnosis tanpa buka DevTools.
+### 7.1 Bug tambahan: kartu KPI hilang strukturnya saat error
+
+Saat diuji di browser, ternyata masalahnya bukan cuma teks. `SummaryFallback` mengembalikan `<p>` **telanjang**, bukan `<DashboardCard>`. Jadi saat `/violations/summary` gagal, slot kartu ketiga di grid cuma berisi teks merah lepas — tanpa judul, tanpa ikon, tanpa border. Kartu di sebelahnya ("Live People Count") tetap utuh karena ia punya wrapper sendiri.
+
+### 7.2 Perbaikan
+
+| File | Perubahan |
+| :--- | :--- |
+| `dashboard/components/kpi-cards.tsx` | `SummaryFallback` menerima `title`, `icon`, `error`, `onRetry`; isi error memakai `<CardError>` di dalam `<DashboardCard>` |
+| `dashboard/components/live-people-kpi-card.tsx` | teks tetap → `<CardError>` + `refetch` untuk kedua query (summary & timeseries) |
+| `occupancy/components/occupancy-composition-card.tsx` | idem untuk donut komposisi |
+| `mocks/reports.json`, `mocks/notifications.json` | dihapus — tidak ada pemakai, rutenya hanya placeholder |
+
+`CardError` sendiri tidak diubah: ia sudah dipakai di 11 komponen lain, jadi perbaikan ini menyamakan tiga tempat yang tertinggal.
+
+**Hasil terukur di browser** (kondisi `.env.local` → `develop`, jadi Pelanggaran & Prediksi 404):
+
+| Sebelum | Sesudah |
+| :--- | :--- |
+| Teks merah melayang di kanan atas, kartu hilang | 3 kartu utuh dengan judul + ikon |
+| "Gagal memuat ringkasan." | "Not Found" + tombol "Coba lagi" |
+| "Gagal memuat data komposisi." | "Not Found" + tombol "Coba lagi" |
+| `strayErrorTexts` = 2 | `strayErrorTexts` = 0 |
+
+E2E 7 halaman tetap 0 console error, 0 exception, 0 HTTP ≥400.
+
+**Sisa yang belum diubah:** kartu grafik "Pelanggaran per Jam" dan "Prediksi Okupansi" masih memakai `<p>` dengan `error.message` (sudah informatif, hanya belum ada tombol "Coba lagi"). Bisa diseragamkan kalau diinginkan.
 
 ---
 
@@ -200,4 +226,4 @@ Terbukti saat uji setelah bersih-bersih: dengan `.env.local` menunjuk `develop`,
 1. **Integrasi 15 endpoint sudah benar.** Tidak ada lagi field kontrak yang diabaikan (setelah `forecasted_zones` dan `shift` diperbaiki).
 2. **5 endpoint masih mock karena backend belum punya kodenya.** Bukan utang frontend.
 3. **Satu bug tertunda** (`todayWib`) perlu diselesaikan bersamaan dengan integrasi `/detections`.
-4. **Dua perbaikan kecil** yang menaikkan kualitas: pesan error KPI yang informatif, dan menghapus 2 file mock mati.
+4. **Perbaikan kecil yang sudah dikerjakan:** pesan error KPI yang informatif (bagian 7) dan penghapusan 2 file mock mati (`reports.json`, `notifications.json`).

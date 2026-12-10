@@ -180,6 +180,10 @@ Dari review manual di browser, tiga hal berikut juga dirapikan:
 | `features/violations/utils.ts` | konstanta shift malam hardcode dihapus, diganti `isNightShift(bucket)` |
 | `features/violations/types.ts` | tipe `shift` diperketat jadi `"shift_night" \| null` |
 | `features/violations/components/violations-hourly-chart.tsx` | blok "Shift malam" membaca `bucket.shift` dari backend |
+| `features/dashboard/components/kpi-cards.tsx` | fallback error tetap dibungkus `DashboardCard` + `CardError` + `refetch` |
+| `features/dashboard/components/live-people-kpi-card.tsx` | error memakai `CardError` + `refetch` kedua query |
+| `features/occupancy/components/occupancy-composition-card.tsx` | idem |
+| `mocks/reports.json`, `mocks/notifications.json` | dihapus (tidak ada pemakai) |
 
 Tidak ada file backend yang diubah, dan `.env.local` (yang menunjuk ke port 8001 selama pengujian) tetap masuk `.gitignore`.
 
