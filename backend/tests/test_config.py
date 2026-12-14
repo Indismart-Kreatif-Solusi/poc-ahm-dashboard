@@ -172,6 +172,59 @@ def test_invalid_token_expiry_does_not_block_db_or_seed_settings():
     assert "invalid-api-expiry" not in str(exc.value)
 
 
+@pytest.mark.parametrize(
+    ("configured", "expected"), [(None, 8), ("0", 0), ("12", 12), ("100", 100)]
+)
+def test_prediction_band_default_and_environment_override(monkeypatch, configured, expected):
+    if configured is None:
+        for name in os.environ.copy():
+            if name.upper() == "PREDICTIONS_BAND_PCT":
+                monkeypatch.delenv(name)
+    else:
+        monkeypatch.setenv("PREDICTIONS_BAND_PCT", configured)
+    assert _settings().predictions_band_pct == expected
+
+
+@pytest.mark.parametrize("configured", ["-1", "101"])
+def test_prediction_band_rejects_values_outside_percentage_range(monkeypatch, configured):
+    monkeypatch.setenv("PREDICTIONS_BAND_PCT", configured)
+    with pytest.raises(ValueError, match="PREDICTIONS_BAND_PCT"):
+        _ = _settings().predictions_band_pct
+
+
+@pytest.fixture
+def invalid_prediction_band_env():
+    return {"PREDICTIONS_BAND_PCT": "private-invalid-prediction-band"}
+
+
+def test_api_import_rejects_invalid_prediction_band(tmp_path, invalid_prediction_band_env):
+    result = _run_app_python(
+        tmp_path,
+        "-c",
+        "import app.config\nprint('shared settings loaded')\nimport app.main",
+        **invalid_prediction_band_env,
+    )
+    assert result.returncode != 0
+    assert result.stdout == "shared settings loaded\n", result.stderr
+    assert "PREDICTIONS_BAND_PCT" in result.stderr
+    assert invalid_prediction_band_env["PREDICTIONS_BAND_PCT"] not in result.stderr
+
+
+def test_seed_import_ignores_invalid_prediction_band(tmp_path, invalid_prediction_band_env):
+    result = _run_app_python(tmp_path, "-c", "import app.seed", **invalid_prediction_band_env)
+    assert result.returncode == 0, result.stderr
+
+
+def test_offline_alembic_ignores_invalid_prediction_band(tmp_path, invalid_prediction_band_env):
+    (tmp_path / "alembic").symlink_to(BACKEND_DIR / "alembic", target_is_directory=True)
+    result = _run_app_python(
+        tmp_path,
+        "-m", "alembic", "-c", str(BACKEND_DIR / "alembic.ini"), "upgrade", "head", "--sql",
+        **invalid_prediction_band_env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "CREATE TABLE alembic_version" in result.stdout
+    assert result.stdout.rstrip().endswith("COMMIT;")
 def test_bootstrap_username_pair_uses_only_ascii_case_equivalence():
     accounts = {"ADMIN_PASSWORD": "one", "VIEWER_PASSWORD": "two"}
     _settings(**accounts, ADMIN_USERNAME="\t ÉI ", VIEWER_USERNAME="éi").validate_seed()

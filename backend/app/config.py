@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     VIEWER_PASSWORD: str = ""
     VIOLATIONS_NIGHT_SHIFT_START: str | None = None
     VIOLATIONS_NIGHT_SHIFT_END: str | None = None
+    PREDICTIONS_BAND_PCT: int | str = Field(default=8, union_mode="left_to_right")
 
     @cached_property
     def violations_night_shift(self) -> tuple[time, time] | None:
@@ -59,6 +60,14 @@ class Settings(BaseSettings):
                 "VIOLATIONS_NIGHT_SHIFT_START dan VIOLATIONS_NIGHT_SHIFT_END harus berbeda"
             )
         return time.fromisoformat(start), time.fromisoformat(end)
+
+    @cached_property
+    def predictions_band_pct(self) -> int:
+        """Validasi pita tampilan saat startup API, bukan saat Alembic atau seed."""
+        band = self.PREDICTIONS_BAND_PCT
+        if not isinstance(band, int) or not 0 <= band <= 100:
+            raise ValueError("PREDICTIONS_BAND_PCT harus berupa bilangan bulat 0–100")
+        return band
 
     @property
     def database_url(self) -> URL:
