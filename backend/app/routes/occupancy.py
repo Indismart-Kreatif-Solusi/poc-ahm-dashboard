@@ -1,31 +1,18 @@
-from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.engine import Connection
 
 from app.core.envelope import ok
-from app.deps import CurrentUser, DbSession
+from app.deps import CurrentUser, DbSession, use_repeatable_read
 from app.schemas.cameras import ZONE_ID_MAX, ZONE_ID_MIN
+from app.schemas.common import IsoDate
 from app.services import master, occupancy
 from app.services.periods import Granularity, PeriodName
-
-
-def _use_repeatable_read(session: DbSession) -> None:
-    # Run before CurrentUser uses the same dependency. Never change isolation
-    # on a transaction that an injected session or connection already owns.
-    if session.in_transaction():
-        return
-    bind = session.get_bind()
-    if isinstance(bind, Connection) and bind.in_transaction():
-        return
-    session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
-
 
 router = APIRouter(
     prefix="/occupancy",
     tags=["occupancy"],
-    dependencies=[Depends(_use_repeatable_read)],
+    dependencies=[Depends(use_repeatable_read)],
 )
 
 
@@ -34,8 +21,8 @@ def occupancy_summary(
     _: CurrentUser,
     session: DbSession,
     period: Annotated[PeriodName, Query()] = "today",
-    start_date: Annotated[date | None, Query()] = None,
-    end_date: Annotated[date | None, Query()] = None,
+    start_date: Annotated[IsoDate | None, Query()] = None,
+    end_date: Annotated[IsoDate | None, Query()] = None,
     zone_id: Annotated[int | None, Query(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)] = None,
 ) -> dict:
     if zone_id is not None:
@@ -56,8 +43,8 @@ def occupancy_zones(
     _: CurrentUser,
     session: DbSession,
     period: Annotated[PeriodName, Query()] = "today",
-    start_date: Annotated[date | None, Query()] = None,
-    end_date: Annotated[date | None, Query()] = None,
+    start_date: Annotated[IsoDate | None, Query()] = None,
+    end_date: Annotated[IsoDate | None, Query()] = None,
     zone_id: Annotated[int | None, Query(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)] = None,
 ) -> dict:
     if zone_id is not None:
@@ -77,8 +64,8 @@ def occupancy_timeseries(
     _: CurrentUser,
     session: DbSession,
     period: Annotated[PeriodName, Query()] = "today",
-    start_date: Annotated[date | None, Query()] = None,
-    end_date: Annotated[date | None, Query()] = None,
+    start_date: Annotated[IsoDate | None, Query()] = None,
+    end_date: Annotated[IsoDate | None, Query()] = None,
     zone_id: Annotated[int | None, Query(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)] = None,
     granularity: Annotated[Granularity | None, Query()] = None,
 ) -> dict:

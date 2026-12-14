@@ -158,11 +158,13 @@ function ChartBody({
   const start = rows[0]?.minutes ?? 0;
   const end = rows[rows.length - 1]?.minutes ?? 0;
   const nowMinutes = toMinutes(formatClock(timeseries.now.at));
-  const peakMinutes = toMinutes(formatClock(summary.predicted_peak.at));
+  // P1 boleh mengirim `predicted_peak: null`; grafik tetap tampil tanpa anotasi puncak.
+  const peak = summary.predicted_peak;
+  const peakMinutes = peak ? toMinutes(formatClock(peak.at)) : null;
 
   // Sumbu Y kelipatan 500, dengan ruang kecil di atas nilai tertinggi
   // (kapasitas atau puncak prediksi). Untuk data Figma ini berakhir di 2.000.
-  const ceiling = Math.max(timeseries.capacity, summary.predicted_peak.count);
+  const ceiling = Math.max(timeseries.capacity, peak?.count ?? 0);
   const yMax = Math.ceil((ceiling * 1.05) / 500) * 500;
   const yTicks = Array.from({ length: yMax / 500 + 1 }, (_, index) => index * 500);
 
@@ -302,20 +304,24 @@ function ChartBody({
                 />
               }
             />
-            <ReferenceDot
-              x={peakMinutes}
-              y={summary.predicted_peak.count}
-              r={4}
-              fill={PREDICTION_SERIES.predicted.color}
-              stroke="var(--card)"
-              strokeWidth={2}
-              label={
-                <PointLabel
-                  text={`Prediksi puncak ${formatClock(summary.predicted_peak.at)} · ${formatNumber(summary.predicted_peak.count)} (${summary.predicted_peak.utilization_pct}%)`}
-                  anchor="start"
-                />
-              }
-            />
+            {peak && peakMinutes !== null && (
+              <ReferenceDot
+                x={peakMinutes}
+                y={peak.count}
+                r={4}
+                fill={PREDICTION_SERIES.predicted.color}
+                stroke="var(--card)"
+                strokeWidth={2}
+                label={
+                  <PointLabel
+                    text={`Prediksi puncak ${formatClock(peak.at)} · ${formatNumber(peak.count)}${
+                      peak.utilization_pct === null ? "" : ` (${peak.utilization_pct}%)`
+                    }`}
+                    anchor="start"
+                  />
+                }
+              />
+            )}
           </ComposedChart>
         </ResponsiveContainer>
       </div>

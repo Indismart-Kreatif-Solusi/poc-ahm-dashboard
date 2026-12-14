@@ -1,7 +1,10 @@
 "use client";
 
+import { Gauge, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 
+import { CardError } from "@/components/shared/card-error";
+import { DashboardCard } from "@/components/shared/dashboard-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LivePeopleKpiCard } from "@/features/dashboard/components/live-people-kpi-card";
 import { OccupancyKpiCard } from "@/features/dashboard/components/occupancy-kpi-card";
@@ -14,20 +17,52 @@ import { useViolationsTimeseries } from "@/features/violations/hooks/use-violati
 import type { Period } from "@/lib/api";
 import { formatClock } from "@/lib/format";
 
-function SummaryFallback({ isError }: { isError: boolean }) {
-  if (isError) {
-    return <p className="text-sm text-status-danger">Gagal memuat ringkasan.</p>;
-  }
+type SummaryFallbackProps = {
+  title: string;
+  icon: typeof Gauge;
+  isError: boolean;
+  error?: Error | null;
+  onRetry?: () => void;
+};
 
-  return <Skeleton className="h-36 rounded-xl" />;
+/**
+ * Isi kartu KPI saat data belum siap.
+ *
+ * Kartu tetap dibungkus `DashboardCard` supaya judul dan bingkainya tidak
+ * hilang saat error — sebelumnya komponen ini mengembalikan `<p>` telanjang,
+ * sehingga slot KPI di grid menyusut jadi teks merah tanpa konteks.
+ */
+function SummaryFallback({ title, icon, isError, error, onRetry }: SummaryFallbackProps) {
+  return (
+    <DashboardCard title={title} icon={icon} contentClassName="justify-center">
+      {isError ? (
+        <CardError
+          error={error ?? new Error("Gagal memuat data.")}
+          onRetry={onRetry}
+        />
+      ) : (
+        <Skeleton className="h-24 w-full" />
+      )}
+    </DashboardCard>
+  );
 }
 
 export function OccupancyKpi() {
   const params = useDashboardParams();
-  const { data, isError } = useOccupancySummary(params);
+  const { data, isError, error, refetch } = useOccupancySummary(params);
   const { data: timeseries } = useOccupancyTimeseries({ ...params, granularity: "15m" });
 
-  if (!data) return <SummaryFallback isError={isError} />;
+  if (!data) {
+    return (
+      <SummaryFallback
+        title="Okupansi Area vs Kapasitas"
+        icon={Gauge}
+        isError={isError}
+        error={error}
+        onRetry={() => refetch()}
+      />
+    );
+  }
 
   const startTime = timeseries?.series[0]?.bucket_start;
 
@@ -42,7 +77,7 @@ export function OccupancyKpi() {
 export function ViolationsKpi() {
   const params = useDashboardParams();
   const [period, setPeriod] = useState<Period>("today");
-  const { data, isError } = useViolationsSummary({ ...params, period });
+  const { data, isError, error, refetch } = useViolationsSummary({ ...params, period });
   const { data: timeseries } = useViolationsTimeseries({
     ...params,
     period,
@@ -50,7 +85,17 @@ export function ViolationsKpi() {
     granularity: period === "today" ? "hour" : "day",
   });
 
-  if (!data) return <SummaryFallback isError={isError} />;
+  if (!data) {
+    return (
+      <SummaryFallback
+        title="Pelanggaran Safe Zone"
+        icon={ShieldAlert}
+        isError={isError}
+        error={error}
+        onRetry={() => refetch()}
+      />
+    );
+  }
 
   return (
     <ViolationsKpiCard

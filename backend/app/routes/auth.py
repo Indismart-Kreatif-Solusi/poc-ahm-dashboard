@@ -3,6 +3,7 @@ from fastapi import APIRouter, Request, Response
 from app.core import ratelimit
 from app.core.envelope import ok
 from app.core.errors import AppError
+from app.core.username import username_key
 from app.deps import CurrentUser, DbSession
 from app.schemas.auth import LoginRequest, LogoutRequest, RefreshRequest
 from app.services import auth as service
@@ -13,7 +14,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 @router.post("/login")
 def login(body: LoginRequest, request: Request, session: DbSession) -> dict:
     client = request.client.host if request.client else "unknown"
-    account_key = f"account:{client}:{body.username.lower()}"
+    account_key = f"account:{client}:{username_key(body.username)}"
     ip_key = f"ip:{client}"
     reserved = ratelimit.check_and_record(ip_key, account_key)
     try:

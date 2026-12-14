@@ -3,6 +3,7 @@
 import { Users } from "lucide-react";
 import { useState } from "react";
 
+import { CardError } from "@/components/shared/card-error";
 import { DashboardCard } from "@/components/shared/dashboard-card";
 import { DonutChart, DonutLegend, type DonutItem } from "@/components/shared/donut-chart";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -77,7 +78,17 @@ export function OccupancyCompositionCard() {
       className="h-full"
       fillHeight
     >
-      {isError && <p className="text-sm text-status-danger">Gagal memuat data komposisi.</p>}
+      {isError && (
+        <CardError
+          error={
+            (zones.error ?? violations.error) ?? new Error("Gagal memuat data komposisi.")
+          }
+          onRetry={() => {
+            void zones.refetch();
+            void violations.refetch();
+          }}
+        />
+      )}
       {!isReady && !isError && <Skeleton className="h-64 w-full" />}
 
       {zones.data && violations.data && (

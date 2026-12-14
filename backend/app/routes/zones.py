@@ -1,9 +1,10 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Path, Query, Response
 
 from app.core.envelope import ok
 from app.deps import AdminUser, CurrentUser, DbSession
+from app.schemas.cameras import ZONE_ID_MAX, ZONE_ID_MIN
 from app.schemas.zones import ZoneType, ZoneWrite
 from app.services import master
 
@@ -36,7 +37,10 @@ def create_zone(body: ZoneWrite, session: DbSession, _: AdminUser) -> dict:
 
 @router.put("/{zone_id}")
 def update_zone(
-    zone_id: int, body: ZoneWrite, session: DbSession, _: AdminUser
+    zone_id: Annotated[int, Path(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)],
+    body: ZoneWrite,
+    session: DbSession,
+    _: AdminUser,
 ) -> dict:
     data = master.update_zone(
         session, zone_id, name=body.name, type_=body.type, capacity=body.capacity
@@ -45,6 +49,10 @@ def update_zone(
 
 
 @router.delete("/{zone_id}", status_code=204)
-def delete_zone(zone_id: int, session: DbSession, _: AdminUser) -> Response:
+def delete_zone(
+    zone_id: Annotated[int, Path(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)],
+    session: DbSession,
+    _: AdminUser,
+) -> Response:
     master.delete_zone(session, zone_id)
     return Response(status_code=204)

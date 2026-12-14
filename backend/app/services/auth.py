@@ -4,7 +4,8 @@ import uuid
 from datetime import timedelta
 from functools import lru_cache
 
-from sqlalchemy import func, select
+from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from sqlmodel import col
 
@@ -18,6 +19,7 @@ from app.core.security import (
     verify_password,
 )
 from app.core.time import iso_wib, now_utc
+from app.core.username import username_key, username_key_sql
 from app.models import AuthSession, RefreshToken, User
 
 
@@ -27,7 +29,7 @@ def _dummy_hash() -> str:
 
 
 def _find_user(session: Session, username: str) -> User | None:
-    stmt = select(User).where(func.lower(User.username) == username.strip().lower())
+    stmt = select(User).where(username_key_sql(col(User.username)) == username_key(username.strip()))
     return session.execute(stmt).scalars().first()
 
 
@@ -51,14 +53,33 @@ def login(session: Session, username: str, password: str) -> dict:
     if user is None or not user.is_active:
         verify_password(password, _dummy_hash())  # samakan timing anti-enumerasi
         raise AppError(401, "INVALID_CREDENTIALS", "Username atau password salah")
-    if not verify_password(password, user.password_hash):
+    user_id = user.id
+    assert user_id is not None
+    password_hash = user.password_hash
+    auth_generation = user.auth_generation
+    if not verify_password(password, password_hash):
+        raise AppError(401, "INVALID_CREDENTIALS", "Username atau password salah")
+
+    # Serialize session issuance with account changes, not password verification.
+    user = session.get(
+        User, user_id, with_for_update={"key_share": True}, populate_existing=True
+    )
+    if (
+        user is None
+        or not user.is_active
+        or user.password_hash != password_hash
+        or user.auth_generation != auth_generation
+    ):
         raise AppError(401, "INVALID_CREDENTIALS", "Username atau password salah")
 
     now = now_utc()
-    user_id = user.id
-    assert user_id is not None
     deadline = now + timedelta(hours=8)
-    auth_session = AuthSession(user_id=user_id, created_at=now, expires_at=deadline)
+    auth_session = AuthSession(
+        user_id=user_id,
+        auth_generation=auth_generation,
+        created_at=now,
+        expires_at=deadline,
+    )
     session_id = auth_session.id
     refresh, jti, expires_at = create_refresh_token(user_id, session_id, deadline)
     user.last_login_at = now
@@ -87,18 +108,36 @@ def login(session: Session, username: str, password: str) -> dict:
 def _lock_session(
     session: Session, session_id: uuid.UUID, user_id: int
 ) -> AuthSession | None:
-    return (
-        session.execute(
-            select(AuthSession)
-            .where(
-                col(AuthSession.id) == session_id, col(AuthSession.user_id) == user_id
-            )
-            .with_for_update()
-            .execution_options(populate_existing=True)
+    prior_timeout_ms = session.execute(
+        text(
+            "SELECT setting::integer FROM pg_catalog.pg_settings "
+            "WHERE name = 'lock_timeout'"
         )
-        .scalars()
-        .first()
+    ).scalar_one()
+    capped = prior_timeout_ms == 0 or prior_timeout_ms > 1000
+    if capped:
+        session.execute(text("SET LOCAL lock_timeout = '1s'"))
+
+    stmt = (
+        select(AuthSession)
+        .where(col(AuthSession.id) == session_id, col(AuthSession.user_id) == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
+    try:
+        auth_session = session.execute(stmt).scalars().first()
+    except OperationalError as exc:
+        if getattr(exc.orig, "sqlstate", None) != "55P03":
+            raise
+        raise AppError(503, "SERVICE_UNAVAILABLE", "Sesi sedang diproses. Coba lagi.") from exc
+
+    # Restore only after success; the request rolls back an aborted transaction.
+    if capped:
+        session.execute(
+            text("SELECT pg_catalog.set_config('lock_timeout', :prior, true)"),
+            {"prior": f"{prior_timeout_ms}ms"},
+        )
+    return auth_session
 
 
 def _refresh_row(
@@ -136,9 +175,12 @@ def refresh_access(session: Session, refresh_token: str) -> dict:
         or auth_session.expires_at <= now
     ):
         raise AppError(401, "UNAUTHORIZED", "Sesi tidak berlaku")
-    user = session.get(User, user_id)
+    # A concurrent account change invalidates this family; do not lock the user here.
+    user = session.get(User, user_id, populate_existing=True)
     if user is None or not user.is_active:
         raise AppError(401, "UNAUTHORIZED", "User tidak aktif")
+    if auth_session.auth_generation != user.auth_generation:
+        raise AppError(401, "UNAUTHORIZED", "Sesi tidak berlaku")
     row = _refresh_row(session, jti, user_id, session_id)
     if row is None or row.expires_at <= now:
         raise AppError(401, "UNAUTHORIZED", "Refresh token sudah tidak berlaku")

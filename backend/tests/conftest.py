@@ -49,8 +49,11 @@ from app.database import get_session
 
 
 @event.listens_for(_unverified_engine, "do_connect")
-def _deny_unverified_database(*_args) -> None:
+def _deny_unverified_database(*_args):
     raise RuntimeError("Database access requires a verified disposable target via the engine fixture")
+
+# Direct Psycopg consumers bypass SQLAlchemy's do_connect event.
+_unverified_engine.dialect.create_connect_args = _deny_unverified_database
 
 
 from app.core import ratelimit
@@ -62,6 +65,7 @@ from app.services.auth import login
 _TEST_COMPONENTS = ("USER", "PASSWORD", "DB", "HOST", "PORT")
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 _PASSWORD_HASH = hash_password("secret")
+_TURKISH_ICU_DDL = " ENCODING 'UTF8' LOCALE_PROVIDER icu ICU_LOCALE 'tr-TR'"
 
 
 def _connection_values() -> dict[str, str]:
@@ -127,10 +131,16 @@ def _validate_test_container(info: dict, values: dict[str, str]) -> None:
         raise RuntimeError("Test PostgreSQL credentials do not match the container")
 
 
-def _create_test_database(admin: Engine) -> URL:
+def _create_test_database(admin: Engine, *, locale: object) -> URL:
     name = f"run_{uuid.uuid4().hex}_test"
+    if locale is True:  # Existing C/UTF8 fixture variant.
+        locale_ddl = " ENCODING 'UTF8' LOCALE_PROVIDER libc LC_COLLATE 'C' LC_CTYPE 'C'"
+    elif locale == "tr_icu":
+        locale_ddl = _TURKISH_ICU_DDL
+    else:
+        locale_ddl = ""
     with admin.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
-        connection.exec_driver_sql(f'CREATE DATABASE "{name}" TEMPLATE template0')
+        connection.exec_driver_sql(f'CREATE DATABASE "{name}" TEMPLATE template0{locale_ddl}')
     return admin.url.set(database=name)
 
 
@@ -159,7 +169,7 @@ if sys.argv[2] == "1":
 
 
 @pytest.fixture(scope="session")
-def engine(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Engine]:
+def engine(tmp_path_factory: pytest.TempPathFactory, request: pytest.FixtureRequest) -> Iterator[Engine]:
     values = _connection_values()
     container_id = os.environ.get("TEST_CONTAINER_ID", "")
     if not container_id or not os.environ.get("TEST_CONTAINER_TOKEN"):
@@ -190,7 +200,7 @@ def engine(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Engine]:
         )
         admin = create_engine(admin_url, poolclass=NullPool)
         try:
-            test_url = _create_test_database(admin)
+            test_url = _create_test_database(admin, locale=getattr(request, "param", False))
         finally:
             admin.dispose()
 

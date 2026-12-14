@@ -2,7 +2,7 @@ import ipaddress
 import re
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator
+from pydantic import Field, StrictBool, field_validator
 
 from app.schemas.common import JsonInteger, StrictModel
 
@@ -20,7 +20,7 @@ class CameraWrite(StrictModel):
     name: str = Field(min_length=1, max_length=100)
     stream_url: str = Field(min_length=1, max_length=500)
     zone_id: JsonInteger = Field(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)
-    is_active: bool = True
+    is_active: StrictBool = True
 
     @field_validator("name")
     @classmethod

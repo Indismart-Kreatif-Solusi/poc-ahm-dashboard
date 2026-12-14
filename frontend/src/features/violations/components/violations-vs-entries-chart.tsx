@@ -23,10 +23,30 @@ import { formatNumber } from "@/lib/format";
 
 const AXIS_TICK = { fontSize: 10, fill: "var(--muted-foreground)" };
 
-// Jam operasional yang digambar pada sumbu X (Figma: 06:00 → 22:00). Di luar
-// jam ini tidak ada aktivitas, jadi bucket kosong hanya jadi ruang kosong.
+// Jam operasional pada sumbu X (Figma: 06:00 → 22:00). Dipakai hanya untuk
+// menambah padding di ujung kanan, bukan untuk membuang bucket malam.
 const OPEN_HOUR = 6;
 const CLOSE_HOUR = 22;
+
+// Langkah pembulatan batas atas sumbu kanan (orang masuk). Figma memakai
+// kelipatan 200 karena datanya besar, tetapi angka itu tidak boleh dipaksa:
+// saat data cuma belasan orang per jam, garisnya menempel di dasar chart.
+const ENTRY_STEPS = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10] as const;
+
+/**
+ * Batas atas sumbu kanan yang tetap "bulat" dan mengikuti besar data.
+ * Contoh: maks 10 -> 10, maks 15 -> 15, maks 266 -> 300, maks 3412 -> 4000.
+ * Nilai minimum 5 supaya garis bantu tidak berubah jadi pecahan.
+ */
+function niceEntriesMax(dataMax: number): number {
+  if (!Number.isFinite(dataMax) || dataMax <= 0) return 5;
+
+  const magnitude = 10 ** Math.floor(Math.log10(dataMax));
+  const normalized = dataMax / magnitude;
+  const step = ENTRY_STEPS.find((candidate) => normalized <= candidate) ?? 10;
+
+  return Math.max(5, step * magnitude);
+}
 
 // Granularitas bucket mengikuti periode (kontrak bagian 1).
 const GRANULARITY_BY_PERIOD: Record<Period, Granularity> = {
@@ -53,6 +73,10 @@ type ChartRow = {
  * Untuk bucket per jam, hanya hari terakhir yang digambar (Figma menampilkan
  * "hari ini" saja) lalu dipad sampai jam tutup, sehingga sumbu X tetap penuh
  * 06:00 → 22:00 walau data berhenti di jam berjalan.
+ *
+ * Semua bucket hari itu ikut digambar, termasuk 00:00–05:00. Sebelumnya bucket
+ * sebelum jam buka dibuang, akibatnya pelanggaran shift malam hilang dari chart
+ * dan total batangnya bisa berbeda dengan kartu Total Pelanggaran.
  */
 function buildRows(data: ViolationsTimeseries): ChartRow[] {
   const { series, granularity } = data;
@@ -70,9 +94,7 @@ function buildRows(data: ViolationsTimeseries): ChartRow[] {
 
   const day = latest.slice(0, 10);
   const suffix = latest.slice(19); // offset "+07:00" dari backend
-  const today = series.filter(
-    (bucket) => bucket.bucket_start.slice(0, 10) === day && hourOf(bucket.bucket_start) >= OPEN_HOUR,
-  );
+  const today = series.filter((bucket) => bucket.bucket_start.slice(0, 10) === day);
 
   const rows: ChartRow[] = today.map((bucket) => ({
     bucket_start: bucket.bucket_start,
@@ -182,9 +204,10 @@ function ChartBody({ data }: { data: ViolationsTimeseries }) {
             <YAxis
               yAxisId="entries"
               orientation="right"
-              // Sumbu kanan dibulatkan per 200 orang masuk supaya empat garis
-              // bantunya (0/150/300/450/600 di Figma) tetap bulat, bukan pecahan.
-              domain={[0, (dataMax: number) => Math.ceil(dataMax / 200) * 200]}
+              // Batas atas mengikuti besar data (lihat niceEntriesMax), bukan
+              // selalu kelipatan 200, supaya garis tetap terbaca saat entries
+              // kecil dan tetap bulat saat entries ribuan.
+              domain={[0, niceEntriesMax]}
               tickFormatter={(value: number) => formatNumber(value)}
               tickLine={false}
               axisLine={false}

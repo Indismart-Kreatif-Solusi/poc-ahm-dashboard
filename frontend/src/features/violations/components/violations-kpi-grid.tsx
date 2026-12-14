@@ -83,44 +83,68 @@ export function ViolationsKpiGrid({ params, period, onPeriodChange }: Violations
 
   const { total, change_pct_vs_previous, previous_label, top_zone, top_camera } = data;
   const rate = data.rate_per_1000_entries;
-  const rising = change_pct_vs_previous > 0;
+  const rising = (change_pct_vs_previous ?? 0) > 0;
 
   return (
     <Grid>
       <KpiCard title={TITLES[0]} action={action}>
         <p className="text-2xl font-semibold text-brand-navy tabular-nums">{formatNumber(total)}</p>
         {/* Pelanggaran naik = buruk (merah), turun = baik (hijau) — kontrak bagian 4. */}
-        <TrendText
-          value={change_pct_vs_previous}
-          className={rising ? "text-status-danger" : "text-status-safe"}
-        >
-          {formatDecimal(Math.abs(change_pct_vs_previous))}% vs {previous_label}
-        </TrendText>
+        {change_pct_vs_previous === null ? (
+          <p className="text-xs text-muted-foreground">Belum ada pembanding</p>
+        ) : (
+          <TrendText
+            value={change_pct_vs_previous}
+            className={rising ? "text-status-danger" : "text-status-safe"}
+          >
+            {formatDecimal(Math.abs(change_pct_vs_previous))}% vs {previous_label}
+          </TrendText>
+        )}
       </KpiCard>
 
       <KpiCard title={TITLES[1]} action={action}>
-        <p className="text-2xl font-semibold text-brand-navy">{top_zone.name}</p>
-        <p className="text-xs text-muted-foreground">
-          <span className="font-medium text-status-danger">
-            {formatNumber(top_zone.count)} pelanggaran
-          </span>{" "}
-          · {formatNumber(Math.round(top_zone.pct))}% dari total
-        </p>
+        {top_zone ? (
+          <>
+            <p className="text-2xl font-semibold text-brand-navy">{top_zone.name}</p>
+            <p className="text-xs text-muted-foreground">
+              <span className="font-medium text-status-danger">
+                {formatNumber(top_zone.count)} pelanggaran
+              </span>{" "}
+              · {formatNumber(Math.round(top_zone.pct))}% dari total
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="text-2xl font-semibold text-muted-foreground">—</p>
+            <p className="text-xs text-muted-foreground">Belum ada pelanggaran pada periode ini</p>
+          </>
+        )}
       </KpiCard>
 
       <KpiCard title={TITLES[2]} action={action}>
-        <p className="text-2xl font-semibold text-brand-navy">{top_camera.code}</p>
-        <p className="text-xs text-muted-foreground">
-          {top_camera.zone_name} · {formatNumber(top_camera.count)} pelanggaran
-        </p>
+        {top_camera ? (
+          <>
+            <p className="text-2xl font-semibold text-brand-navy">{top_camera.code}</p>
+            <p className="text-xs text-muted-foreground">
+              {top_camera.zone_name} · {formatNumber(top_camera.count)} pelanggaran
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="text-2xl font-semibold text-muted-foreground">—</p>
+            <p className="text-xs text-muted-foreground">Belum ada pelanggaran pada periode ini</p>
+          </>
+        )}
       </KpiCard>
 
       <KpiCard title={TITLES[3]} action={action}>
         <p className="text-2xl font-semibold text-brand-navy tabular-nums">
-          {formatDecimal(rate.value)} / {formatNumber(1000)}
+          {rate.value === null ? "—" : formatDecimal(rate.value)} / {formatNumber(1000)}
         </p>
         <p className="text-xs text-muted-foreground">
-          {formatNumber(rate.violations)} pelanggaran dari {formatNumber(rate.entries)} orang masuk
+          {rate.entries === 0
+            ? "Belum ada orang masuk pada periode ini"
+            : `${formatNumber(rate.violations)} pelanggaran dari ${formatNumber(rate.entries)} orang masuk`}
         </p>
       </KpiCard>
     </Grid>

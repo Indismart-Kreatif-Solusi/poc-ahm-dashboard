@@ -26,23 +26,70 @@ def _settings(**overrides) -> Settings:
     return Settings(_env_file=None, **{**BASE, **overrides})  # pyright: ignore[reportCallIssue]
 
 
-def test_api_import_does_not_require_bootstrap_credentials(tmp_path):
-    env = {key: str(value) for key, value in BASE.items()}
-    env["PYTHONPATH"] = str(BACKEND_DIR)
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            (
-                "from unittest.mock import patch\n"
-                "with patch('psycopg.connect', side_effect=AssertionError('API import connected to PostgreSQL')):\n"
-                "    from app.main import app"
-            ),
-        ],
-        cwd=tmp_path,
-        env=env,
-        check=True,
+def _run_app_python(cwd: Path, *args: str, **overrides: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, *args],
+        cwd=cwd,
+        env={
+            **{key: str(value) for key, value in BASE.items()},
+            "POSTGRES_HOST": "127.0.0.1",
+            "POSTGRES_PORT": "1",
+            "PYTHONPATH": str(BACKEND_DIR),
+            **overrides,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
     )
+
+
+@pytest.mark.parametrize(
+    "shift", [None, ("", ""), ("19:00", "07:00")], ids=["unset", "blank", "configured"]
+)
+def test_api_import_does_not_require_bootstrap_credentials(tmp_path, shift):
+    shift_env = (
+        dict(zip(("VIOLATIONS_NIGHT_SHIFT_START", "VIOLATIONS_NIGHT_SHIFT_END"), shift, strict=True))
+        if shift is not None
+        else {}
+    )
+    result = _run_app_python(
+        tmp_path,
+        "-c",
+        (
+            "from unittest.mock import patch\n"
+            "from fastapi.testclient import TestClient\n"
+            "blocked = AssertionError('API startup connected to PostgreSQL')\n"
+            "with patch('psycopg.connect', side_effect=blocked), "
+            "patch('psycopg.AsyncConnection.connect', side_effect=blocked):\n"
+            "    from app.main import app\n"
+            "    with TestClient(app):\n"
+            "        pass\n"
+        ),
+        **shift_env,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_runtime_engine_caps_driver_connect(tmp_path):
+    result = _run_app_python(
+        tmp_path,
+        "-c",
+        """
+from unittest.mock import patch
+
+from app.database import engine
+
+with patch("psycopg.connect", side_effect=RuntimeError("synthetic driver")) as connect:
+    try:
+        engine.connect()
+    except RuntimeError as exc:
+        assert str(exc) == "synthetic driver"
+    connect.assert_called_once()
+    assert connect.call_args.kwargs["connect_timeout"] == 3
+""",
+    )
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize(
@@ -57,6 +104,65 @@ def test_api_import_does_not_require_bootstrap_credentials(tmp_path):
 def test_invalid_auth_settings(override):
     with pytest.raises(ValueError):
         _settings(**override).validate_auth()
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "invalid_field"),
+    [
+        ("19:00", "", "END"),
+        ("", "07:00", "START"),
+        ("7:00", "19:00", "START"),
+        ("19:00:00", "07:00", "START"),
+        ("19:00", "07:00+07:00", "END"),
+        ("24:00", "07:00", "START"),
+        ("19:00", "07:60", "END"),
+        ("19:00", "19:00", "START"),
+    ],
+)
+def test_api_import_rejects_invalid_night_shift(tmp_path, start, end, invalid_field):
+    result = _run_app_python(
+        tmp_path,
+        "-c",
+        "import app.config\nprint('shared settings loaded')\nimport app.main",
+        VIOLATIONS_NIGHT_SHIFT_START=start,
+        VIOLATIONS_NIGHT_SHIFT_END=end,
+    )
+    assert result.returncode != 0
+    assert result.stdout == "shared settings loaded\n", result.stderr
+    assert f"VIOLATIONS_NIGHT_SHIFT_{invalid_field}" in result.stderr
+
+
+@pytest.fixture(params=[("invalid", "07:00"), ("19:00", "")], ids=["malformed", "partial"])
+def invalid_night_shift_env(request):
+    start, end = request.param
+    return {
+        "VIOLATIONS_NIGHT_SHIFT_START": start,
+        "VIOLATIONS_NIGHT_SHIFT_END": end,
+    }
+
+
+def test_offline_alembic_ignores_invalid_night_shift(tmp_path, invalid_night_shift_env):
+    # Use the real Alembic configuration without loading the checkout's .env.
+    (tmp_path / "alembic").symlink_to(BACKEND_DIR / "alembic", target_is_directory=True)
+    result = _run_app_python(
+        tmp_path,
+        "-m", "alembic", "-c", str(BACKEND_DIR / "alembic.ini"), "upgrade", "head", "--sql",
+        **invalid_night_shift_env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "CREATE TABLE alembic_version" in result.stdout
+    assert result.stdout.startswith("BEGIN;")
+    cutoff = result.stdout.index("LOCK TABLE users IN ACCESS EXCLUSIVE MODE")
+    add_key = result.stdout.index("CREATE UNIQUE INDEX uq_users_username_ascii_key")
+    drop_key = result.stdout.index("DROP INDEX uq_users_username_lower")
+    advance = result.stdout.index("'authname0001' WHERE")
+    assert cutoff < add_key < drop_key < advance < result.stdout.index("COMMIT;")
+    assert result.stdout.rstrip().endswith("COMMIT;")
+
+
+def test_seed_import_ignores_invalid_night_shift(tmp_path, invalid_night_shift_env):
+    result = _run_app_python(tmp_path, "-c", "import app.seed", **invalid_night_shift_env)
+    assert result.returncode == 0, result.stderr
 
 
 def test_settings_loads_without_auth_secrets():
@@ -90,6 +196,66 @@ def test_invalid_token_expiry_does_not_block_db_or_seed_settings():
     with pytest.raises(ValueError, match="ACCESS_TOKEN_EXPIRE_SECONDS") as exc:
         settings.validate_auth()
     assert "invalid-api-expiry" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"), [(None, 8), ("0", 0), ("12", 12), ("100", 100)]
+)
+def test_prediction_band_default_and_environment_override(monkeypatch, configured, expected):
+    if configured is None:
+        for name in os.environ.copy():
+            if name.upper() == "PREDICTIONS_BAND_PCT":
+                monkeypatch.delenv(name)
+    else:
+        monkeypatch.setenv("PREDICTIONS_BAND_PCT", configured)
+    assert _settings().predictions_band_pct == expected
+
+
+@pytest.mark.parametrize("configured", ["-1", "101"])
+def test_prediction_band_rejects_values_outside_percentage_range(monkeypatch, configured):
+    monkeypatch.setenv("PREDICTIONS_BAND_PCT", configured)
+    with pytest.raises(ValueError, match="PREDICTIONS_BAND_PCT"):
+        _ = _settings().predictions_band_pct
+
+
+@pytest.fixture
+def invalid_prediction_band_env():
+    return {"PREDICTIONS_BAND_PCT": "private-invalid-prediction-band"}
+
+
+def test_api_import_rejects_invalid_prediction_band(tmp_path, invalid_prediction_band_env):
+    result = _run_app_python(
+        tmp_path,
+        "-c",
+        "import app.config\nprint('shared settings loaded')\nimport app.main",
+        **invalid_prediction_band_env,
+    )
+    assert result.returncode != 0
+    assert result.stdout == "shared settings loaded\n", result.stderr
+    assert "PREDICTIONS_BAND_PCT" in result.stderr
+    assert invalid_prediction_band_env["PREDICTIONS_BAND_PCT"] not in result.stderr
+
+
+def test_seed_import_ignores_invalid_prediction_band(tmp_path, invalid_prediction_band_env):
+    result = _run_app_python(tmp_path, "-c", "import app.seed", **invalid_prediction_band_env)
+    assert result.returncode == 0, result.stderr
+
+
+def test_offline_alembic_ignores_invalid_prediction_band(tmp_path, invalid_prediction_band_env):
+    (tmp_path / "alembic").symlink_to(BACKEND_DIR / "alembic", target_is_directory=True)
+    result = _run_app_python(
+        tmp_path,
+        "-m", "alembic", "-c", str(BACKEND_DIR / "alembic.ini"), "upgrade", "head", "--sql",
+        **invalid_prediction_band_env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "CREATE TABLE alembic_version" in result.stdout
+    assert result.stdout.rstrip().endswith("COMMIT;")
+def test_bootstrap_username_pair_uses_only_ascii_case_equivalence():
+    accounts = {"ADMIN_PASSWORD": "one", "VIEWER_PASSWORD": "two"}
+    _settings(**accounts, ADMIN_USERNAME="\t ÉI ", VIEWER_USERNAME="éi").validate_seed()
+    with pytest.raises(ValueError, match="ADMIN_USERNAME dan VIEWER_USERNAME"):
+        _settings(**accounts, ADMIN_USERNAME="\t ÉI ", VIEWER_USERNAME="Éi").validate_seed()
 
 
 def test_database_url_encodes_raw_credentials():
@@ -311,16 +477,20 @@ import sys
 from unittest.mock import patch
 
 import pytest
+from fastapi.testclient import TestClient
 
 if exit_code := pytest.main(["-q", sys.argv[1]]):
     sys.exit(exit_code)
 
 from app import database, main, seed
 
-with patch("psycopg.connect", side_effect=AssertionError("DB connection after fixture teardown")):
+blocked = AssertionError("DB connection after fixture teardown")
+with patch("psycopg.connect", side_effect=blocked), patch("psycopg.AsyncConnection.connect", side_effect=blocked):
     for engine in (database.engine, main.engine, seed.engine):
         with pytest.raises(RuntimeError, match="disposable"):
             engine.connect()
+    with TestClient(main.app) as client, pytest.raises(RuntimeError, match="disposable"):
+        client.get("/health")
 """
         result = subprocess.run(
             [
@@ -349,8 +519,9 @@ with patch("psycopg.connect", side_effect=AssertionError("DB connection after fi
     not os.environ.get("TEST_ISOLATION_PROBE"),
     reason="run only in the isolated fixture subprocess",
 )
-def test_isolation_probe(engine, session):
+def test_isolation_probe(engine, session, monkeypatch):
     from fastapi.testclient import TestClient
+    from psycopg import AsyncConnection
     from sqlalchemy import text
 
     from app import database, main, seed
@@ -378,5 +549,27 @@ def test_isolation_probe(engine, session):
         assert (
             connection.exec_driver_sql("SELECT current_database()").scalar_one() == name
         )
+
+    connect = AsyncConnection.connect
+    connected_databases = []
+
+    async def checked_connect(*args, **kwargs):
+        # Do not call the real driver if the probe picked anything but the verified target.
+        verified = {
+            "dbname": name,
+            "host": engine.url.host,
+            "port": engine.url.port,
+            "user": engine.url.username,
+            "password": engine.url.password,
+        }
+        if args or any(kwargs.get(key) != value for key, value in verified.items()):
+            pytest.fail("Health probe did not use the verified engine URL", pytrace=False)
+        assert kwargs["connect_timeout"] == 2
+        connection = await connect(*args, **kwargs)
+        connected_databases.append(connection.info.dbname)
+        return connection
+
+    monkeypatch.setattr(AsyncConnection, "connect", checked_connect)
     with TestClient(main.app) as client:
         assert client.get("/health").status_code == 200
+    assert connected_databases == [name]

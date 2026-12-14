@@ -1,6 +1,11 @@
 from datetime import UTC, datetime
 
 import pytest
+from c6_helpers import committed_auth, master_rows, set_camera_online
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.services import master
 
 CAMERA_PAYLOAD = {
     "name": "Kamera Pintu",
@@ -54,6 +59,37 @@ def test_list_cameras_returns_details_and_counts(admin_client, zone_factory, cam
     assert inactive["status"] == "offline"
 
 
+def test_list_cameras_uses_one_snapshot_during_heartbeat(engine, monkeypatch):
+    path = "/api/v1/cameras"
+    list_cameras = master.list_cameras
+    with (
+        master_rows(engine) as rows,
+        committed_auth(engine) as auth,
+        TestClient(app) as client,
+    ):
+        def list_then_commit(session, **filters):
+            cameras = list_cameras(session, **filters)
+            set_camera_online(engine, rows.camera_id)
+            return cameras
+
+        headers = auth.headers
+        with monkeypatch.context() as patch:
+            patch.setattr(master, "list_cameras", list_then_commit)
+            first = client.get(path, headers=headers)
+        second = client.get(path, headers=headers)
+
+        assert first.status_code == second.status_code == 200
+        before, after = first.json(), second.json()
+        assert [(item["id"], item["status"]) for item in before["data"]] == [
+            (rows.camera_id, "offline")
+        ]
+        assert before["meta"] == {"total": 1, "online": 0, "offline": 1}
+        assert [(item["id"], item["status"]) for item in after["data"]] == [
+            (rows.camera_id, "online")
+        ]
+        assert after["meta"] == {"total": 1, "online": 1, "offline": 0}
+
+
 @pytest.mark.parametrize(
     ("status", "expected_codes"),
     [("online", ["CAM-ON"]), ("offline", ["CAM-OFF", "CAM-INACTIVE"])],
@@ -88,6 +124,7 @@ def test_list_cameras_meta_is_fleet_wide_when_filtered(
 ):
     zone_a = zone_factory(name="Zona A")
     zone_b = zone_factory(name="Zona B")
+    empty_zone = zone_factory(name="Zona Kosong")
     camera_factory(zone_a, code="CAM-A1", name="A Online 1", is_online=True)
     camera_factory(zone_a, code="CAM-A2", name="A Online 2", is_online=True)
     camera_factory(zone_b, code="CAM-B1", name="B Offline")
@@ -99,6 +136,14 @@ def test_list_cameras_meta_is_fleet_wide_when_filtered(
     by_status = admin_client.get("/api/v1/cameras", params={"status": "online"}).json()
     assert [item["code"] for item in by_status["data"]] == ["CAM-A1", "CAM-A2"]
     assert by_status["meta"] == {"total": 3, "online": 2, "offline": 1}
+
+    empty = admin_client.get("/api/v1/cameras", params={"zone_id": empty_zone.id})
+    assert empty.status_code == 200
+    assert empty.json() == {
+        "success": True,
+        "data": [],
+        "meta": {"total": 3, "online": 2, "offline": 1},
+    }
 
 
 def test_list_cameras_combined_status_and_zone(admin_client, zone_factory, camera_factory):
@@ -127,8 +172,9 @@ def test_list_cameras_natural_code_order(admin_client, zone_factory, camera_fact
     assert [item["code"] for item in body["data"]] == ["CAM-9", "CAM-99", "CAM-100"]
 
 
-def test_list_cameras_non_integer_zone_id_returns_400(admin_client):
-    response = admin_client.get("/api/v1/cameras", params={"zone_id": "abc"})
+@pytest.mark.parametrize("zone_id", [0, -1, "not-an-id", 2_147_483_648])
+def test_list_cameras_rejects_invalid_zone_id(viewer_client, zone_id):
+    response = viewer_client.get("/api/v1/cameras", params={"zone_id": zone_id})
 
     assert response.status_code == 400
     error = response.json()["error"]
@@ -136,8 +182,9 @@ def test_list_cameras_non_integer_zone_id_returns_400(admin_client):
     assert error["details"][0]["field"] == "zone_id"
 
 
-def test_list_cameras_unknown_zone_returns_404(admin_client):
-    response = admin_client.get("/api/v1/cameras", params={"zone_id": 999999})
+@pytest.mark.parametrize("zone_id", [1, 2_147_483_647])
+def test_list_cameras_unknown_zone_returns_404(viewer_client, zone_id):
+    response = viewer_client.get("/api/v1/cameras", params={"zone_id": zone_id})
 
     assert response.status_code == 404
     assert response.json()["error"] == {
@@ -289,6 +336,68 @@ def test_create_camera_validation_errors(admin_client, payload, field):
     assert error["details"][0]["field"] == field
 
 
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+@pytest.mark.parametrize("value", ["false", 1], ids=["string-false", "integer-one"])
+def test_camera_write_rejects_non_boolean_is_active(
+    admin_client, zone_factory, camera_factory, session, method, value
+):
+    zone = zone_factory()
+    path = "/api/v1/cameras"
+    if method == "PUT":
+        camera = camera_factory(zone, name="Kamera Lama", is_active=False)
+        path += f"/{camera.id}"
+    before = admin_client.get("/api/v1/cameras")
+    assert before.status_code == 200
+
+    response = admin_client.request(
+        method, path, json=CAMERA_PAYLOAD | {"zone_id": zone.id, "is_active": value}
+    )
+
+    assert response.status_code == 400
+    body = response.json()
+    assert body["success"] is False
+    assert body["error"]["code"] == "VALIDATION_ERROR"
+    assert [detail["field"] for detail in body["error"]["details"]] == ["is_active"]
+    session.expire_all()
+    after = admin_client.get("/api/v1/cameras")
+    assert after.status_code == 200
+    assert after.json() == before.json()
+
+
+@pytest.mark.parametrize(("method", "status_code"), [("POST", 201), ("PUT", 200)])
+@pytest.mark.parametrize(
+    ("active_field", "expected"),
+    [
+        pytest.param({"is_active": True}, True, id="true"),
+        pytest.param({"is_active": False}, False, id="false"),
+        pytest.param({}, True, id="omitted"),
+    ],
+)
+def test_camera_write_persists_boolean_or_default(
+    admin_client, zone_factory, camera_factory, session, method, status_code, active_field, expected
+):
+    zone = zone_factory()
+    path = "/api/v1/cameras"
+    original_id = None
+    if method == "PUT":
+        original_id = camera_factory(zone, is_active=not expected).id
+        path += f"/{original_id}"
+
+    response = admin_client.request(
+        method, path, json=CAMERA_PAYLOAD | {"zone_id": zone.id} | active_field
+    )
+
+    assert response.status_code == status_code
+    data = response.json()["data"]
+    assert data["is_active"] is expected
+    if method == "PUT":
+        assert data["id"] == original_id
+    session.expire_all()
+    listing = admin_client.get("/api/v1/cameras")
+    assert listing.status_code == 200
+    assert listing.json()["data"] == [data]
+
+
 @pytest.mark.parametrize("value", [True, False, "1", 1.5])
 def test_camera_rejects_non_integer_json_zone_id(admin_client, zone_factory, value):
     zone_factory(id=1)
@@ -405,8 +514,19 @@ def test_update_camera(admin_client, zone_factory, camera_factory):
     assert data["status"] == "offline"
 
 
-def test_update_camera_not_found(admin_client):
-    response = admin_client.put("/api/v1/cameras/999999", json=CAMERA_PAYLOAD)
+@pytest.mark.parametrize("camera_id", [0, -1, "not-an-id", 2_147_483_648])
+def test_update_camera_rejects_invalid_camera_id(admin_client, camera_id):
+    response = admin_client.put(f"/api/v1/cameras/{camera_id}", json=CAMERA_PAYLOAD)
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"][0]["field"] == "camera_id"
+
+
+@pytest.mark.parametrize("camera_id", [1, 2_147_483_647])
+def test_update_camera_not_found(admin_client, camera_id):
+    response = admin_client.put(f"/api/v1/cameras/{camera_id}", json=CAMERA_PAYLOAD)
 
     assert response.status_code == 404
     assert response.json()["error"] == {
@@ -488,3 +608,37 @@ def test_update_camera_in_inactive_zone_keeps_working(
     assert response.status_code == 200
     assert response.json()["data"]["name"] == "Nama Baru"
     assert response.json()["data"]["zone"]["id"] == zone.id
+
+
+@pytest.mark.parametrize("engine", [True], indirect=True, ids=["c_utf8"])
+@pytest.mark.parametrize(("method", "expected_status"), [("POST", 201), ("PUT", 200)])
+def test_camera_write_uses_database_name_equality(
+    admin_client, zone_factory, camera_factory, method, expected_status
+):
+    zone = zone_factory()
+    inactive = camera_factory(zone_factory(), name="Kamera Pintu", is_active=False)
+    payload = {**CAMERA_PAYLOAD, "zone_id": zone.id}
+    path = "/api/v1/cameras"
+    original = None
+    if method == "PUT":
+        original = camera_factory(zone, name="Kamera Lama")
+        path += f"/{original.id}"
+
+    conflict = admin_client.request(method, path, json={**payload, "name": "KAMERA PINTU"})
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "CONFLICT"
+
+    response = admin_client.request(method, path, json={**payload, "name": "  Kamera Pintu  "})
+    assert response.status_code == expected_status, response.json()
+    data = response.json()["data"]
+    assert data["name"] == "Kamera Pintu"
+    assert data["zone"]["id"] == zone.id
+    assert data["id"] != inactive.id
+    if original is not None:
+        assert (data["id"], data["code"]) == (original.id, original.code)
+
+    renamed = admin_client.put(
+        f"/api/v1/cameras/{data['id']}", json={**payload, "name": "KAMERA PINTU"}
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["data"] == {**data, "name": "KAMERA PINTU"}

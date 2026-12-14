@@ -30,9 +30,10 @@ def at(hour: int, minute: int = 0, *, days_ago: int = 0) -> datetime:
 
 
 @pytest.fixture
-def frozen_now(monkeypatch):
-    monkeypatch.setattr("app.services.occupancy.now_utc", lambda: AS_OF)
-    return AS_OF
+def frozen_now(monkeypatch, request):
+    cutoff = getattr(request, "param", AS_OF)
+    monkeypatch.setattr("app.services.occupancy.now_utc", lambda: cutoff)
+    return cutoff
 
 
 @pytest.fixture
@@ -55,7 +56,6 @@ def scenario(zone_factory, camera_factory, detection_factory, frozen_now):
     for _ in range(5):
         detection_factory(b, cam_b, detected_at=at(9), direction="IN")
 
-    # Previous period for period=today.
     for _ in range(6):
         detection_factory(a, cam_a, detected_at=at(12, days_ago=1), direction="IN")
     for _ in range(4):
@@ -411,6 +411,20 @@ def test_invalid_queries_return_validation_details(viewer_client, path, params, 
     assert error["details"][0]["field"] == field
 
 
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize("field", ["start_date", "end_date"])
+@pytest.mark.parametrize("value", ["2026-03-15T00:00:00Z", "20260315"])
+def test_occupancy_rejects_noncanonical_dates(viewer_client, frozen_now, path, field, value):
+    params = {"period": "custom", "start_date": DAY.isoformat(), "end_date": DAY.isoformat()}
+    params[field] = value
+    response = viewer_client.get(path, params=params)
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"][0]["field"] == field
+
+
 def test_future_stamped_rows_do_not_affect_occupancy(
     viewer_client, zone_factory, camera_factory, detection_factory, frozen_now
 ):
@@ -432,6 +446,48 @@ def test_future_stamped_rows_do_not_affect_occupancy(
     series = viewer_client.get(TIMESERIES).json()["data"]["series"]
     assert all(item["in"] == 0 and item["out"] == 0 for item in series)
     assert series[-1]["occupancy"] == 0
+
+
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize("frozen_now", [at(16).replace(microsecond=250_000)], indirect=True)
+def test_occupancy_preserves_timestamp_precision(
+    viewer_client, zone_factory, camera_factory, detection_factory, frozen_now, path
+):
+    zone = zone_factory()
+    camera = camera_factory(zone)
+    for microsecond in (100_000, 250_000, 300_000):
+        detection_factory(
+            zone, camera, detected_at=at(16).replace(microsecond=microsecond), direction="IN"
+        )
+
+    response = viewer_client.get(path)
+    assert response.status_code == 200
+    body = response.json()
+    data = body["data"]
+    expected_cutoff = "2026-03-15T16:00:00.250000+07:00"
+    expected_peak = "2026-03-15T16:00:00.100000+07:00"
+
+    if path == SUMMARY:
+        assert data["current_count"] == data["entries"]["count"] == data["peak"]["count"] == 1
+        cutoff = data["as_of"]
+        assert (cutoff, data["peak"]["at"]) == (expected_cutoff, expected_peak)
+    elif path == ZONES:
+        (row,) = data
+        assert body["meta"]["total_current"] == row["current_count"] == row["peak"]["count"] == 1
+        cutoff = body["meta"]["as_of"]
+        assert (cutoff, row["peak"]["at"]) == (expected_cutoff, expected_peak)
+    else:
+        assert data["series"][-1] == {
+            "bucket_start": "2026-03-15T16:00:00+07:00",
+            "in": 1,
+            "out": 0,
+            "occupancy": 1,
+        }
+        cutoff = data["now"]
+        assert isinstance(cutoff, str)
+        assert cutoff == expected_cutoff
+
+    assert datetime.fromisoformat(cutoff) == frozen_now
 
 
 def test_zones_period_changes_peak_not_current(
@@ -520,6 +576,259 @@ def test_period_flow_totals_agree_across_midnight(
     if period == "custom":
         assert timeseries["granularity"] == "day"
         assert series[-1]["bucket_start"] == iso_wib(at(0))
+
+
+@pytest.mark.parametrize("frozen_now", [at(16, 35)], indirect=True)
+@pytest.mark.parametrize(("period", "days"), [("last_7_days", 7), ("last_30_days", 30)])
+def test_summary_rolling_entries_compare_to_same_wib_time(
+    viewer_client, zone_factory, camera_factory, detection_factory, frozen_now, period, days
+):
+    zone = zone_factory()
+    camera = camera_factory(zone)
+    for instant in (
+        at(0, days_ago=2 * days - 1),  # Start of the previous window.
+        at(10),
+        frozen_now,
+        at(16, 34, days_ago=days),
+        at(16, 35, days_ago=days),
+        at(16, 36, days_ago=days),
+    ):
+        detection_factory(zone, camera, detected_at=instant, direction="IN")
+
+    response = viewer_client.get(SUMMARY, params={"period": period, "zone_id": zone.id})
+
+    assert response.status_code == 200
+    assert response.json()["data"]["entries"] == {
+        "count": 1,
+        "change_pct_vs_previous": -50.0,
+    }
+
+
+@pytest.mark.parametrize("frozen_now", [at(0, days_ago=14)], indirect=True)
+@pytest.mark.parametrize(
+    ("params", "tracks_now"),
+    [
+        ({"period": "last_7_days"}, True),
+        (
+            {"period": "custom", "start_date": "2026-02-28", "end_date": "2026-03-01"},
+            True,
+        ),
+        ({"period": "yesterday"}, False),
+        ({"period": "last_month"}, False),
+        (
+            {"period": "custom", "start_date": "2026-02-27", "end_date": "2026-02-28"},
+            False,
+        ),
+    ],
+    ids=["last_7_days", "open_custom", "yesterday", "last_month", "closed_custom"],
+)
+def test_exact_midnight_reset_only_for_periods_tracking_now(
+    viewer_client,
+    zone_factory,
+    camera_factory,
+    detection_factory,
+    frozen_now,
+    params,
+    tracks_now,
+):
+    zone = zone_factory(capacity=10)
+    camera = camera_factory(zone)
+    detection_factory(
+        zone, camera, detected_at=frozen_now - timedelta(minutes=1), direction="IN"
+    )
+    detection_factory(zone, camera, detected_at=frozen_now, direction="IN")
+
+    summary = viewer_client.get(SUMMARY, params=params).json()["data"]
+    zones = viewer_client.get(ZONES, params=params).json()
+    series = viewer_client.get(
+        TIMESERIES, params={**params, "granularity": "day"}
+    ).json()["data"]["series"]
+
+    assert summary["current_count"] == zones["meta"]["total_current"] == 0
+    assert summary["entries"]["count"] == sum(bucket["in"] for bucket in series) == 1
+    assert summary["exits"]["count"] == sum(bucket["out"] for bucket in series) == 0
+    previous_day = {
+        "bucket_start": "2026-02-28T00:00:00+07:00",
+        "in": 1,
+        "out": 0,
+        "occupancy": 1,
+    }
+    if tracks_now:
+        assert series[-2:] == [
+            previous_day,
+            {"bucket_start": "2026-03-01T00:00:00+07:00", "in": 0, "out": 0, "occupancy": 0},
+        ]
+    else:
+        assert series[-1] == previous_day
+
+
+@pytest.mark.parametrize(
+    ("frozen_now", "expected_now", "expected_series"),
+    [
+        pytest.param(
+            datetime(1899, 12, 31, 17, 52, 48, 250_000, tzinfo=UTC),
+            "1899-12-31T17:52:48.250000+00:00",
+            [
+                ("1899-12-31T16:52:48+00:00", 1, 0, 1),
+                ("1899-12-31T17:52:48+00:00", 0, 1, 0),
+            ],
+            id="partial-hour",
+        ),
+        pytest.param(
+            datetime(1899, 12, 31, 16, 52, 48, tzinfo=UTC),
+            "1899-12-31T16:52:48+00:00",
+            [("1899-12-31T16:52:48+00:00", 0, 0, 0)],
+            id="midnight-reset",
+        ),
+    ],
+    indirect=["frozen_now"],
+)
+def test_timeseries_uses_utc_for_historical_second_offset(
+    viewer_client, zone_factory, camera_factory, detection_factory, frozen_now,
+    expected_now, expected_series,
+):
+    zone = zone_factory(capacity=10)
+    camera = camera_factory(zone)
+    # Jakarta midnight on 1900-01-01 was 16:52:48 UTC on the previous day.
+    for timestamp, direction in [
+        ("1899-12-31T17:52:47.900000+00:00", "IN"),
+        ("1899-12-31T17:52:48.100000+00:00", "OUT"),
+        ("1899-12-31T17:52:48.250000+00:00", "IN"),
+    ]:
+        detection_factory(
+            zone, camera, detected_at=datetime.fromisoformat(timestamp), direction=direction
+        )
+
+    response = viewer_client.get(TIMESERIES, params={"period": "today", "granularity": "hour"})
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert [
+        (bucket["bucket_start"], bucket["in"], bucket["out"], bucket["occupancy"])
+        for bucket in data["series"]
+    ] == expected_series
+    assert data["now"] == expected_now
+
+
+def test_historical_half_hour_offset_aligns_hourly_buckets(
+    viewer_client, zone_factory, camera_factory, detection_factory, frozen_now
+):
+    zone = zone_factory(capacity=10)
+    camera = camera_factory(zone)
+    other = zone_factory(capacity=10)
+    other_camera = camera_factory(other)
+    for timestamp, direction in [
+        ("1960-02-10T00:45:00+07:30", "OUT"),
+        ("1960-02-10T01:05:00+07:30", "IN"),
+        ("1960-02-10T01:59:00+07:30", "IN"),
+    ]:
+        detection_factory(
+            zone, camera, detected_at=datetime.fromisoformat(timestamp), direction=direction
+        )
+    detection_factory(
+        other,
+        other_camera,
+        detected_at=datetime.fromisoformat("1960-02-10T00:20:00+07:30"),
+        direction="IN",
+    )
+
+    params = {
+        "period": "custom",
+        "start_date": "1960-02-10",
+        "end_date": "1960-02-10",
+        "zone_id": zone.id,
+    }
+    series = viewer_client.get(TIMESERIES, params=params).json()["data"]["series"]
+    summary = viewer_client.get(SUMMARY, params=params).json()["data"]
+
+    assert series[:2] == [
+        {"bucket_start": "1960-02-10T00:00:00+07:30", "in": 0, "out": 1, "occupancy": 0},
+        {"bucket_start": "1960-02-10T01:00:00+07:30", "in": 2, "out": 0, "occupancy": 1},
+    ]
+    assert series[-1] == {
+        "bucket_start": "1960-02-10T23:00:00+07:30",
+        "in": 0,
+        "out": 0,
+        "occupancy": 1,
+    }
+    assert summary["entries"]["count"] == sum(bucket["in"] for bucket in series) == 2
+    assert summary["exits"]["count"] == sum(bucket["out"] for bucket in series) == 1
+    assert summary["peak"] == {"count": 1, "at": "1960-02-10T01:59:00+07:30"}
+
+
+@pytest.mark.parametrize(
+    ("granularity", "bucket_count", "expected_flows"),
+    [
+        (
+            "hour",
+            49,
+            [
+                ("1963-12-31T23:00:00+07:30", 2, 0, 2),
+                ("1963-12-31T23:30:00+07:00", 0, 1, 1),
+                ("1964-01-01T00:00:00+07:00", 1, 1, 0),
+            ],
+        ),
+        (
+            "day",
+            2,
+            [
+                ("1963-12-31T00:00:00+07:30", 2, 1, 1),
+                ("1964-01-01T00:00:00+07:00", 1, 1, 0),
+            ],
+        ),
+        (
+            "15m",
+            194,
+            [
+                ("1963-12-31T23:00:00+07:30", 1, 0, 1),
+                ("1963-12-31T23:45:00+07:30", 1, 0, 2),
+                ("1963-12-31T23:30:00+07:00", 0, 1, 1),
+                ("1964-01-01T00:00:00+07:00", 1, 0, 1),
+                ("1964-01-01T00:15:00+07:00", 0, 1, 0),
+            ],
+        ),
+    ],
+)
+def test_historical_buckets_restart_at_midnight_after_offset_change(
+    viewer_client,
+    zone_factory,
+    camera_factory,
+    detection_factory,
+    frozen_now,
+    granularity,
+    bucket_count,
+    expected_flows,
+):
+    zone = zone_factory(capacity=10)
+    camera = camera_factory(zone)
+    # On 1963-12-31, Jakarta set its clocks back from 00:00 to 23:30.
+    for timestamp, direction in [
+        ("1963-12-31T23:10:00+07:30", "IN"),
+        ("1963-12-31T23:45:00+07:30", "IN"),
+        ("1963-12-31T23:35:00+07:00", "OUT"),
+        ("1964-01-01T00:00:00+07:00", "IN"),
+        ("1964-01-01T00:20:00+07:00", "OUT"),
+        ("1964-01-02T00:00:00+07:00", "OUT"),
+    ]:
+        detection_factory(
+            zone, camera, detected_at=datetime.fromisoformat(timestamp), direction=direction
+        )
+
+    params = {"period": "custom", "start_date": "1963-12-31", "end_date": "1964-01-01"}
+    series = viewer_client.get(
+        TIMESERIES, params={**params, "granularity": granularity}
+    ).json()["data"]["series"]
+    summary = viewer_client.get(SUMMARY, params=params).json()["data"]
+    starts = [datetime.fromisoformat(bucket["bucket_start"]) for bucket in series]
+
+    assert starts == sorted(set(starts))
+    assert [
+        (bucket["bucket_start"], bucket["in"], bucket["out"], bucket["occupancy"])
+        for bucket in series
+        if bucket["in"] or bucket["out"]
+    ] == expected_flows
+    assert len(series) == bucket_count
+    assert summary["entries"]["count"] == sum(bucket["in"] for bucket in series) == 3
+    assert summary["exits"]["count"] == sum(bucket["out"] for bucket in series) == 2
 
 
 @pytest.fixture

@@ -33,8 +33,9 @@ const COLUMNS = [
 ] as const;
 
 function ZoneRow({ item }: { item: PredictionZone }) {
-  const style = OCCUPANCY_STATUS_STYLE[item.status];
-  const percent = Math.round(item.predicted_utilization_pct);
+  const style = item.status ? OCCUPANCY_STATUS_STYLE[item.status] : null;
+  const percent =
+    item.predicted_utilization_pct === null ? null : Math.round(item.predicted_utilization_pct);
 
   return (
     <TableRow>
@@ -46,27 +47,35 @@ function ZoneRow({ item }: { item: PredictionZone }) {
         {formatNumber(item.current_count)}
       </TableCell>
       <TableCell className="text-right font-medium tabular-nums text-foreground">
-        {formatNumber(item.predicted_peak)}
+        {item.predicted_peak === null ? "—" : formatNumber(item.predicted_peak)}
       </TableCell>
       <TableCell className="text-right tabular-nums text-muted-foreground">
-        {formatClock(item.peak_at)}
+        {item.peak_at === null ? "—" : formatClock(item.peak_at)}
       </TableCell>
       <TableCell>
-        <div className="flex items-center gap-2">
-          <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-muted">
-            <span
-              className={cn("block h-full rounded-full", style.bar)}
-              style={{ width: `${Math.min(Math.max(percent, 0), 100)}%` }}
-            />
+        {percent === null ? (
+          <span className="text-muted-foreground">—</span>
+        ) : (
+          <div className="flex items-center gap-2">
+            <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-muted">
+              <span
+                className={cn("block h-full rounded-full", style?.bar ?? "bg-muted-foreground/40")}
+                style={{ width: `${Math.min(Math.max(percent, 0), 100)}%` }}
+              />
+            </span>
+            <span className="tabular-nums text-foreground">{percent}%</span>
+          </div>
+        )}
+      </TableCell>
+      <TableCell>
+        {style ? (
+          <span className={cn("inline-flex items-center gap-1 text-xs font-medium", style.text)}>
+            <Flag className="size-3 shrink-0" aria-hidden />
+            {item.status_label || style.label}
           </span>
-          <span className="tabular-nums text-foreground">{percent}%</span>
-        </div>
-      </TableCell>
-      <TableCell>
-        <span className={cn("inline-flex items-center gap-1 text-xs font-medium", style.text)}>
-          <Flag className="size-3 shrink-0" aria-hidden />
-          {item.status_label || style.label}
-        </span>
+        ) : (
+          <span className="text-xs text-muted-foreground">Belum ada prediksi</span>
+        )}
       </TableCell>
     </TableRow>
   );

@@ -18,7 +18,7 @@ type FieldErrors = Partial<Record<FieldName, string>>;
 const ICON_CLASS =
   "pointer-events-none absolute top-1/2 size-4 -translate-y-1/2 text-muted-foreground";
 
-export function LoginForm() {
+export function LoginForm({ notice }: { notice?: string }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -62,6 +62,15 @@ export function LoginForm() {
 
       <h1 className="mt-6 text-xl font-bold tracking-tight text-brand-navy">Masuk ke AHM Safety</h1>
       <p className="mt-1 text-sm text-muted-foreground">Pemantauan okupansi &amp; safe zone.</p>
+
+      {notice && (
+        <p
+          role="status"
+          className="mt-4 rounded-md bg-brand-ungu/10 px-3 py-2 text-xs leading-relaxed text-brand-navy"
+        >
+          {notice}
+        </p>
+      )}
 
       <form onSubmit={handleSubmit} noValidate className="mt-4">
         <div className="space-y-1.5">

@@ -21,10 +21,12 @@ export type OccupancySummary = {
   current_count: number;
   capacity: number;
   utilization_pct: number;
-  change_15m_pct: number;
-  peak: OccupancyPeak;
+  /** `null` bila belum ada data pembanding 15 menit sebelumnya. */
+  change_15m_pct: number | null;
+  /** `null` bila tidak ada deteksi pada periode yang dipilih. */
+  peak: OccupancyPeak | null;
   highest_zone: { id: number; name: string; utilization_pct: number };
-  entries: { count: number; change_pct_vs_previous: number };
+  entries: { count: number; change_pct_vs_previous: number | null };
   exits: { count: number };
   zones_over_threshold: OccupancyThresholdZones;
   cameras: { online: number; total: number };
@@ -49,7 +51,8 @@ export type OccupancyZone = {
   share_of_total_pct: number;
   status: OccupancyStatus;
   status_label: string;
-  peak: OccupancyPeak;
+  /** `null` bila zona belum punya deteksi pada periode yang dipilih. */
+  peak: OccupancyPeak | null;
   cameras: OccupancyZoneCamera[];
 };
 
@@ -83,8 +86,8 @@ export type OccupancyTimeseries = {
 /**
  * Satu baris kartu "Log Deteksi" halaman Okupansi.
  *
- * `event_count` null untuk kamera offline: tidak ada event yang bisa dihitung,
- * dan di Figma ditampilkan sebagai "–".
+ * `event_count` selalu angka dari backend (kamera offline mengirim 0). Tipe
+ * tetap nullable supaya kartu ini juga aman bila backend mengirim null.
  */
 export type CameraEventCount = {
   camera: { id: number; code: string; name: string; status: CameraStatus };

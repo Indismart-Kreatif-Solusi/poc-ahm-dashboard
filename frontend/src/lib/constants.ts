@@ -1,7 +1,42 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api";
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
 
 // true = pakai data dummy dari src/mocks, false = pakai API asli
 export const USE_MOCK = process.env.NEXT_PUBLIC_USE_MOCK === "true";
+
+/**
+ * Integrasi bertahap. Selama `USE_MOCK` masih `true`, hanya endpoint yang
+ * backend-nya sudah siap yang memanggil API asli; endpoint lain tetap memakai
+ * mock supaya halaman yang belum didukung backend tidak ikut rusak.
+ *
+ * Aktifkan lewat `NEXT_PUBLIC_INTEGRATED_API=true`.
+ */
+export const INTEGRATED_API = process.env.NEXT_PUBLIC_INTEGRATED_API === "true";
+
+// Endpoint backend yang sudah tersedia (lihat laporan uji API).
+// Path dinamis ditulis eksplisit agar C5 `/cameras/{id}/stream` yang belum ada
+// tidak ikut terpanggil.
+const INTEGRATED_PATH_PATTERNS: readonly RegExp[] = [
+  /^\/auth\/(login|logout|me|refresh)$/,
+  /^\/zones(\/\d+)?$/,
+  /^\/cameras(\/\d+)?$/,
+  /^\/cameras\/event-counts$/,
+  /^\/occupancy\/(summary|zones|timeseries)$/,
+  // Belum ada di `develop`; tersedia di branch `feat/occupancy-forecast`.
+  /^\/violations\/(summary|timeseries|breakdown)$/,
+  /^\/predictions\/(summary|timeseries|zones)$/,
+];
+
+/**
+ * Tentukan apakah sebuah request memakai backend asli.
+ * - `USE_MOCK=false` -> selalu API asli.
+ * - `USE_MOCK=true`  -> API asli hanya untuk endpoint yang sudah terintegrasi.
+ */
+export function shouldUseRealApi(path: string): boolean {
+  if (!USE_MOCK) return true;
+  if (!INTEGRATED_API) return false;
+
+  return INTEGRATED_PATH_PATTERNS.some((pattern) => pattern.test(path));
+}
 
 // Simulasi waktu loading saat memakai mock (ms)
 export const MOCK_DELAY_MS = 500;

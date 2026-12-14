@@ -136,9 +136,14 @@ jobs:
         working-directory: frontend
 
     env:
-      NEXT_PUBLIC_API_URL: http://localhost:8000/api
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
       NEXT_PUBLIC_APP_NAME: AHM Safety Dashboard
-      NEXT_PUBLIC_USE_MOCK: "false"
+      # Mock tetap aktif; integrasi API asli dibatasi lewat INTEGRATED_API.
+      # Kalau USE_MOCK=false, semua endpoint memanggil API asli termasuk yang
+      # belum ada di backend (/map, /detections, /violations/*, /predictions/*),
+      # sehingga halaman terkait akan 404.
+      NEXT_PUBLIC_USE_MOCK: "true"
+      NEXT_PUBLIC_INTEGRATED_API: "true"
       NEXT_TELEMETRY_DISABLED: "1"
 
     steps:
@@ -169,6 +174,7 @@ jobs:
             --build-arg NEXT_PUBLIC_API_URL=${{ env.NEXT_PUBLIC_API_URL }} \
             --build-arg NEXT_PUBLIC_APP_NAME="${{ env.NEXT_PUBLIC_APP_NAME }}" \
             --build-arg NEXT_PUBLIC_USE_MOCK=${{ env.NEXT_PUBLIC_USE_MOCK }} \
+            --build-arg NEXT_PUBLIC_INTEGRATED_API=${{ env.NEXT_PUBLIC_INTEGRATED_API }} \
             -t "${IMAGE_TAG}" .
 
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image \

@@ -7,13 +7,16 @@ from sqlalchemy import (
     Column,
     DateTime,
     Index,
+    String,
     UniqueConstraint,
     Uuid,
+    column,
     text,
 )
 from sqlmodel import Field, SQLModel
 
 from app.core.time import now_utc
+from app.core.username import username_key_sql
 
 from .base import created_at_column, updated_at_column
 
@@ -30,6 +33,9 @@ class User(SQLModel, table=True):
     shift: str = Field(max_length=20)
     avatar_url: str | None = Field(default=None, max_length=500)
     is_active: bool = True
+    auth_generation: int = Field(
+        default=0, sa_column=Column(BigInteger, nullable=False, server_default=text("0"))
+    )
     last_login_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
@@ -38,7 +44,7 @@ class User(SQLModel, table=True):
 
     __table_args__ = (
         CheckConstraint("role IN ('admin', 'viewer')", name="ck_users_role"),
-        Index("uq_users_username_lower", text("lower(username)"), unique=True),
+        Index("uq_users_username_ascii_key", username_key_sql(column("username", String())), unique=True),
     )
 
 
@@ -47,6 +53,9 @@ class AuthSession(SQLModel, table=True):
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     user_id: int = Field(foreign_key="users.id", ondelete="CASCADE")
+    auth_generation: int = Field(
+        default=0, sa_column=Column(BigInteger, nullable=False, server_default=text("0"))
+    )
     expires_at: datetime = Field(
         sa_column=Column(DateTime(timezone=True), nullable=False)
     )

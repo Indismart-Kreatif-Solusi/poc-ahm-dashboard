@@ -8,9 +8,10 @@ import pytest
 from alembic.config import CommandLine, Config
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
+from psycopg import AsyncConnection
 from psycopg import OperationalError as DriverOperationalError
 from sqlalchemy.engine.interfaces import DBAPIConnection
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError
 from starlette.types import ExceptionHandler
 
 from app.config import settings
@@ -117,17 +118,17 @@ def test_unmapped_integrity_error_logs_without_driver_diagnostics(caplog):
     assert "-marker" not in caplog.text
 
 
-def test_health_db_failure_is_classified_without_driver_diagnostics(caplog, monkeypatch):
-    def fail():
-        error = OperationalError(
-            "sql-marker", {"value": "parameter-marker"}, ValueError("driver-marker"),
-            hide_parameters=True,
-        )
+def test_health_db_failure_is_classified_without_driver_diagnostics(engine, caplog, monkeypatch):
+    async def fail(*args, **kwargs):
+        error = DriverOperationalError("sql-marker parameter-marker driver-marker credential-marker")
+        logging.getLogger("psycopg").debug("connection failed: %s", str(error))
         logging.getLogger("psycopg").warning("error during rollback: %s", error)
         raise error
 
-    monkeypatch.setattr("app.main._db_ping", fail)
-    response = TestClient(app).get("/health")
+    caplog.set_level(logging.DEBUG, logger="psycopg")
+    monkeypatch.setattr(AsyncConnection, "connect", fail)
+    with TestClient(app) as client:
+        response = client.get("/health")
 
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "INTERNAL_ERROR"
@@ -136,6 +137,7 @@ def test_health_db_failure_is_classified_without_driver_diagnostics(caplog, monk
     assert record.levelno == logging.WARNING
     assert "OperationalError" in record.getMessage()
     assert "-marker" not in caplog.text
+    assert "-marker" not in response.text
 
 
 def test_pool_cleanup_logs_error_type_without_driver_diagnostics(caplog):
@@ -171,19 +173,16 @@ def test_alembic_connection_failure_reports_safe_nonzero_exit(monkeypatch, capsy
     assert "driver-marker" not in output.out + output.err + caplog.text
 
 
-def test_unhandled_db_cause_does_not_leak_when_uvicorn_logs_reraised_error(caplog, monkeypatch):
-    def fail():
+def test_unhandled_db_cause_does_not_leak_when_uvicorn_logs_reraised_error(engine, caplog, monkeypatch):
+    async def fail(*args, **kwargs):
         try:
-            raise OperationalError(
-                "sql-marker", {"value": "parameter-marker"}, ValueError("driver-marker"),
-                hide_parameters=True,
-            )
-        except OperationalError as exc:
+            raise DriverOperationalError("sql-marker parameter-marker driver-marker credential-marker")
+        except DriverOperationalError as exc:
             raise RuntimeError("wrapper-marker") from exc
 
-    monkeypatch.setattr("app.main._db_ping", fail)
-    with pytest.raises(RuntimeError) as caught:
-        TestClient(app).get("/health")
+    monkeypatch.setattr(AsyncConnection, "connect", fail)
+    with TestClient(app) as client, pytest.raises(RuntimeError) as caught:
+        client.get("/health")
     # Match the call made by Uvicorn when an ASGI callable raises.
     logging.getLogger("uvicorn.error").error("Exception in ASGI application\n", exc_info=caught.value)
 
@@ -199,11 +198,11 @@ def test_unhandled_db_cause_does_not_leak_when_uvicorn_logs_reraised_error(caplo
     assert "-marker" not in caplog.text
 
     caplog.clear()
-    response = TestClient(app, raise_server_exceptions=False).get(
-        "/health", headers={"Origin": settings.FRONTEND_HOST}
-    )
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/health", headers={"Origin": settings.FRONTEND_HOST})
     assert response.status_code == 500
     assert response.headers["access-control-allow-origin"] == settings.FRONTEND_HOST
     assert response.json()["error"]["code"] == "INTERNAL_ERROR"
     assert request_log(caplog, response)["error_type"] == "RuntimeError"
     assert "-marker" not in caplog.text
+    assert "-marker" not in response.text

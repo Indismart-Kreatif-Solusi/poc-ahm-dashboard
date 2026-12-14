@@ -1,15 +1,18 @@
-import { ArrowDownRight, ArrowUpRight } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
 type TrendTextProps = {
-  value: number; // positif = naik, negatif = turun
+  /** positif = naik, negatif = turun, `null` = belum ada pembanding. */
+  value: number | null;
   className?: string;
   children: React.ReactNode;
 };
 
 export function TrendText({ value, className, children }: TrendTextProps) {
-  const Icon = value >= 0 ? ArrowUpRight : ArrowDownRight;
+  // Backend mengirim `null` saat belum ada data pembanding (mis. periode
+  // sebelumnya kosong). Jangan pura-pura jadi 0% — tampilkan garis datar.
+  const Icon = value === null ? Minus : value >= 0 ? ArrowUpRight : ArrowDownRight;
 
   return (
     <span className={cn("inline-flex items-center gap-1 text-xs font-medium", className)}>

@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAppShell } from "@/features/app-shell/hooks/use-app-shell";
 import type { NavBadgeKey } from "@/features/app-shell/types";
 import { useAuthMe } from "@/features/auth/hooks/use-auth-me";
+import { useViolationsSummary } from "@/features/violations/hooks/use-violations-summary";
 import { cn } from "@/lib/utils";
 
 type NavLinkProps = {
@@ -49,9 +50,14 @@ export function SidebarContent({ onNavigate }: SidebarContentProps) {
   const pathname = usePathname();
   const { data } = useAppShell();
   const { data: me } = useAuthMe();
+  // Badge "Pelanggaran" diambil dari V1, bukan dari `/navigation/badges` yang
+  // belum ada di backend. Tanpa ini sidebar bisa menampilkan angka berbeda
+  // dengan kartu Total Pelanggaran di halaman yang sedang dibuka.
+  const { data: violations } = useViolationsSummary({ period: "today" });
 
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
-  const getBadge = (key?: NavBadgeKey) => (key && data ? data.navBadges[key] : undefined);
+  const badges: Partial<Record<NavBadgeKey, number>> = { violations: violations?.total };
+  const getBadge = (key?: NavBadgeKey) => (key ? badges[key] : undefined);
 
   return (
     <div className="flex h-full flex-col">
