@@ -1,3 +1,4 @@
+from .auth import AuthSession, RefreshToken, User
 from .monitoring import (
     Camera,
     Detection,
@@ -6,8 +7,11 @@ from .monitoring import (
 )
 
 __all__ = [
+    "AuthSession",
     "Camera",
     "Detection",
     "Floor",
+    "RefreshToken",
+    "User",
     "Zone",
 ]

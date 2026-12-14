@@ -1,0 +1,274 @@
+name: CI/CD Pipeline - POC AHM Dashboard
+
+on:
+  push:
+    branches: [develop, staging, main]
+  pull_request:
+    branches: [develop, staging, main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  security-events: write
+
+env:
+  PYTHON_VERSION: "3.13"
+  NODE_VERSION: "20"
+
+jobs:
+  # =========================================================================
+  # STAGE 1: SHIFT-LEFT SECURITY SCANNING (SOFT FAIL)
+  # =========================================================================
+  security-scan:
+    name: Shift-Left Security Scan
+    runs-on: [self-hosted, lci-dev-server]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret Scanning (Gitleaks CLI)
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/path" zricethezav/gitleaks:latest detect \
+            --source="/path" \
+            --verbose \
+            --redact
+
+      - name: Vulnerability & Misconfig Scan (Trivy FS - Soft Fail)
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          scanners: "vuln,misconfig"
+          severity: "CRITICAL,HIGH"
+          format: "table"
+          exit-code: "0"
+
+  # =========================================================================
+  # STAGE 2: PATH DETECTION
+  # =========================================================================
+  detect-changes:
+    name: Detect Workspace Changes
+    runs-on: [self-hosted, lci-dev-server]
+    needs: security-scan
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Filter changed paths
+        uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            backend:
+              - 'backend/**'
+              - '.github/workflows/*.yml'
+              - 'docker-compose.prod.yml'
+            frontend:
+              - 'frontend/**'
+              - '.github/workflows/*.yml'
+              - 'docker-compose.prod.yml'
+
+  # =========================================================================
+  # STAGE 3A: BACKEND CI (Self-Hosted VPS Runner)
+  # =========================================================================
+  backend-ci:
+    name: Backend Test & Build Validation
+    runs-on: [self-hosted, lci-dev-server]
+    needs: [security-scan, detect-changes]
+    if: needs.detect-changes.outputs.backend == 'true'
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv & Python ${{ env.PYTHON_VERSION }}
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Install dependencies
+        run: uv sync --locked --python ${{ env.PYTHON_VERSION }}
+
+      - name: Run Backend Unit & Integration Tests
+        run: uv run --locked --no-sync python scripts/test_integration.py -v
+
+      - name: Docker Build & Image Scan (Soft Fail)
+        run: |
+          IMAGE_TAG="poc-ahm-backend:ci-${{ github.sha }}"
+          trap "docker rmi -f ${IMAGE_TAG} >/dev/null 2>&1 || true" EXIT
+
+          docker build -t "${IMAGE_TAG}" .
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image \
+            --scanners vuln \
+            --severity CRITICAL,HIGH \
+            --exit-code 0 \
+            "${IMAGE_TAG}"
+
+      - name: Prune Docker Build Cache
+        if: always()
+        run: docker builder prune --keep-storage=2GB -f
+
+  # =========================================================================
+  # STAGE 3B: FRONTEND CI (Self-Hosted VPS Runner - Paralel)
+  # =========================================================================
+  frontend-ci:
+    name: Frontend Lint, Typecheck & Build Validation
+    runs-on: [self-hosted, lci-dev-server]
+    needs: [security-scan, detect-changes]
+    if: needs.detect-changes.outputs.frontend == 'true'
+    defaults:
+      run:
+        working-directory: frontend
+
+    env:
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api
+      NEXT_PUBLIC_APP_NAME: AHM Safety Dashboard
+      NEXT_PUBLIC_USE_MOCK: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: "frontend/package-lock.json"
+
+      - name: Install, Lint & Build
+        run: |
+          npm ci
+          npm run lint
+          npx tsc --noEmit
+          npm run build
+
+      - name: Docker Build & Image Scan (Soft Fail)
+        if: hashFiles('frontend/Dockerfile') != ''
+        run: |
+          IMAGE_TAG="poc-ahm-frontend:ci-${{ github.sha }}"
+          trap "docker rmi -f ${IMAGE_TAG} >/dev/null 2>&1 || true" EXIT
+
+          docker build \
+            --build-arg NEXT_PUBLIC_API_URL=${{ env.NEXT_PUBLIC_API_URL }} \
+            --build-arg NEXT_PUBLIC_APP_NAME="${{ env.NEXT_PUBLIC_APP_NAME }}" \
+            --build-arg NEXT_PUBLIC_USE_MOCK=${{ env.NEXT_PUBLIC_USE_MOCK }} \
+            -t "${IMAGE_TAG}" .
+
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image \
+            --scanners vuln \
+            --severity CRITICAL,HIGH \
+            --exit-code 0 \
+            "${IMAGE_TAG}"
+
+      - name: Prune Docker Build Cache
+        if: always()
+        run: docker builder prune --keep-storage=2GB -f
+
+  # =========================================================================
+  # STAGE 4: CONTINUOUS DEPLOYMENT (EPHEMERAL ENV + 2-GENERATION IMAGE ROTATION)
+  # =========================================================================
+  deploy-vps:
+    name: Deploy to VPS (${{ github.ref_name }})
+    runs-on: [self-hosted, lci-dev-server]
+    needs: [security-scan, detect-changes, backend-ci, frontend-ci]
+    if: >-
+      always() &&
+      (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main') &&
+      needs.security-scan.result == 'success' &&
+      (needs.backend-ci.result == 'success' || needs.backend-ci.result == 'skipped') &&
+      (needs.frontend-ci.result == 'success' || needs.frontend-ci.result == 'skipped')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set Environment Parameters
+        id: vars
+        run: |
+          if [ "${{ github.ref }}" == "refs/heads/main" ]; then
+            echo "APP_ENV=prod" >> $GITHUB_OUTPUT
+            echo "DEPLOY_DIR=/opt/poc-ahm" >> $GITHUB_OUTPUT
+            echo "BACKEND_PORT=8020" >> $GITHUB_OUTPUT
+            echo "FRONTEND_PORT=3020" >> $GITHUB_OUTPUT
+          else
+            echo "APP_ENV=staging" >> $GITHUB_OUTPUT
+            echo "DEPLOY_DIR=/opt/poc-ahm-staging" >> $GITHUB_OUTPUT
+            echo "BACKEND_PORT=8021" >> $GITHUB_OUTPUT
+            echo "FRONTEND_PORT=3021" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Sync Latest Code to Deployment Directory
+        run: |
+          rsync -a --delete --exclude='.git' --exclude='.env' ./ "${{ steps.vars.outputs.DEPLOY_DIR }}/"
+
+      - name: Rotate Images, Build & Restart Containers
+        working-directory: ${{ steps.vars.outputs.DEPLOY_DIR }}
+        env:
+          APP_ENV: ${{ steps.vars.outputs.APP_ENV }}
+          DEPLOY_DIR: ${{ steps.vars.outputs.DEPLOY_DIR }}
+          BACKEND_PORT: ${{ steps.vars.outputs.BACKEND_PORT }}
+          FRONTEND_PORT: ${{ steps.vars.outputs.FRONTEND_PORT }}
+          ENV_SECRET: ${{ github.ref == 'refs/heads/main' && secrets.PROD_ENV || secrets.STAGING_ENV }}
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$DEPLOY_DIR/.env"' EXIT
+
+          printf "%s\n" "$ENV_SECRET" > "$DEPLOY_DIR/.env"
+          chmod 600 "$DEPLOY_DIR/.env"
+
+          OLD_BE_PREV=$(docker images -q "poc-ahm-backend:${APP_ENV}-previous" || true)
+          OLD_FE_PREV=$(docker images -q "poc-ahm-frontend:${APP_ENV}-previous" || true)
+
+          if docker image inspect "poc-ahm-backend:${APP_ENV}-latest" >/dev/null 2>&1; then
+            docker tag "poc-ahm-backend:${APP_ENV}-latest" "poc-ahm-backend:${APP_ENV}-previous"
+          fi
+          if docker image inspect "poc-ahm-frontend:${APP_ENV}-latest" >/dev/null 2>&1; then
+            docker tag "poc-ahm-frontend:${APP_ENV}-latest" "poc-ahm-frontend:${APP_ENV}-previous"
+          fi
+
+          docker compose -f docker-compose.prod.yml build
+          docker compose -f docker-compose.prod.yml up -d --remove-orphans
+
+          NEW_BE_PREV=$(docker images -q "poc-ahm-backend:${APP_ENV}-previous" || true)
+          if [ -n "$OLD_BE_PREV" ] && [ "$OLD_BE_PREV" != "$NEW_BE_PREV" ]; then
+            docker rmi "$OLD_BE_PREV" >/dev/null 2>&1 || true
+          fi
+
+          NEW_FE_PREV=$(docker images -q "poc-ahm-frontend:${APP_ENV}-previous" || true)
+          if [ -n "$OLD_FE_PREV" ] && [ "$OLD_FE_PREV" != "$NEW_FE_PREV" ]; then
+            docker rmi "$OLD_FE_PREV" >/dev/null 2>&1 || true
+          fi
+
+          docker builder prune --keep-storage=2GB -f
+
+      - name: Health Check Backend & Frontend
+        env:
+          BACKEND_PORT: ${{ steps.vars.outputs.BACKEND_PORT }}
+          FRONTEND_PORT: ${{ steps.vars.outputs.FRONTEND_PORT }}
+        run: |
+          for i in $(seq 1 15); do
+            if curl -sf "http://127.0.0.1:${BACKEND_PORT}/docs" > /dev/null && \
+               curl -sf "http://127.0.0.1:${FRONTEND_PORT}" > /dev/null; then
+              echo "Health check sukses pada port ${BACKEND_PORT} & ${FRONTEND_PORT}"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Health check gagal setelah 30 detik!" >&2
+          exit 1

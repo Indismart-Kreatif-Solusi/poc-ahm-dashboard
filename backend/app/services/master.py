@@ -1,13 +1,22 @@
 import re
-from datetime import UTC, datetime
 
 from sqlalchemy import and_, func, not_, select
 from sqlalchemy.orm import Session
 from sqlmodel import col
 
-from app.core.errors import AppError
+from app.core.errors import AppError, register_constraint_messages
 from app.core.time import iso_wib
-from app.models import Camera, Detection, Floor, Zone
+from app.models import Camera, Floor, Zone
+from app.models.monitoring import CAMERA_CODE_MAX_LENGTH
+
+register_constraint_messages(
+    {
+        "uq_zones_name_lower": "Nama zona sudah dipakai",
+        "uq_cameras_name_lower": "Nama kamera sudah dipakai",
+        "uq_cameras_code_lower": "Kode kamera sudah dipakai",
+        "uq_floors_name_lower": "Nama lantai sudah dipakai",
+    }
+)
 
 ZONE_TYPE_LABELS = {
     "parking": "Parkir",
@@ -29,6 +38,17 @@ def zone_ref(zone: Zone) -> dict:
     }
 
 
+def zone_item(zone: Zone) -> dict:
+    return {**zone_ref(zone), "capacity": zone.capacity}
+
+
+def ensure_zone(session: Session, zone_id: int) -> Zone:
+    zone = session.get(Zone, zone_id)
+    if zone is None or not zone.is_active:
+        raise AppError(404, "NOT_FOUND", "Zona tidak ditemukan")
+    return zone
+
+
 def list_zones(session: Session, zone_type: str | None = None) -> list[Zone]:
     stmt = (
         select(Zone)
@@ -40,17 +60,22 @@ def list_zones(session: Session, zone_type: str | None = None) -> list[Zone]:
     return list(session.execute(stmt).scalars().all())
 
 
-def zone_name_taken(session: Session, name: str, exclude_id: int | None = None) -> bool:
-    stmt = select(col(Zone.id)).where(func.lower(Zone.name) == name.strip().lower())
+def name_taken(
+    session: Session, model, name: str, exclude_id: int | None = None
+) -> bool:
+    stmt = select(model.id).where(func.lower(model.name) == name.strip().lower())
     if exclude_id is not None:
-        stmt = stmt.where(col(Zone.id) != exclude_id)
+        stmt = stmt.where(model.id != exclude_id)
     return session.execute(stmt).first() is not None
 
 
 def first_floor(session: Session) -> Floor:
     floor = (
         session.execute(
-            select(Floor).where(col(Floor.is_active).is_(True)).order_by(col(Floor.id))
+            select(Floor)
+            .where(col(Floor.is_active).is_(True))
+            .order_by(col(Floor.id))
+            .limit(1)
         )
         .scalars()
         .first()
@@ -60,8 +85,8 @@ def first_floor(session: Session) -> Floor:
     return floor
 
 
-def create_zone(session: Session, *, name: str, type_: str, capacity: int) -> Zone:
-    if zone_name_taken(session, name):
+def create_zone(session: Session, *, name: str, type_: str, capacity: int) -> dict:
+    if name_taken(session, Zone, name):
         raise AppError(409, "CONFLICT", "Nama zona sudah dipakai")
     floor = first_floor(session)
     if floor.id is None:
@@ -78,42 +103,53 @@ def create_zone(session: Session, *, name: str, type_: str, capacity: int) -> Zo
         is_active=True,
     )
     session.add(zone)
+    session.flush()
+    result = zone_item(zone)
     session.commit()
-    session.refresh(zone)
-    return zone
+    return result
 
 
 def update_zone(
     session: Session,
-    zone: Zone,
+    zone_id: int,
     *,
     name: str,
     type_: str,
     capacity: int,
-) -> Zone:
-    if zone_name_taken(session, name, exclude_id=zone.id):
+) -> dict:
+    zone = session.execute(
+        select(Zone)
+        .where(col(Zone.id) == zone_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if zone is None:
+        raise AppError(404, "NOT_FOUND", "Zona tidak ditemukan")
+    if name_taken(session, Zone, name, exclude_id=zone.id):
         raise AppError(409, "CONFLICT", "Nama zona sudah dipakai")
     zone.name = name.strip()
     zone.type = type_
     zone.capacity = capacity
-    zone.updated_at = datetime.now(UTC)
-    session.add(zone)
+    session.flush()
+    result = zone_item(zone)
     session.commit()
-    session.refresh(zone)
-    return zone
+    return result
 
 
-def delete_zone(session: Session, zone: Zone) -> None:
-    cameras = session.execute(
-        select(func.count()).select_from(Camera).where(col(Camera.zone_id) == zone.id)
+def delete_zone(session: Session, zone_id: int) -> None:
+    zone = session.execute(
+        select(Zone)
+        .where(col(Zone.id) == zone_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if zone is None:
+        raise AppError(404, "NOT_FOUND", "Zona tidak ditemukan")
+    has_cameras = session.execute(
+        select(select(Camera).where(col(Camera.zone_id) == zone.id).exists())
     ).scalar_one()
-    detections = session.execute(
-        select(func.count())
-        .select_from(Detection)
-        .where(col(Detection.zone_id) == zone.id)
-    ).scalar_one()
-    if cameras or detections:
-        raise AppError(409, "CONFLICT", "Zona masih dipakai kamera atau deteksi")
+    if has_cameras:
+        raise AppError(409, "CONFLICT", "Zona masih dipakai kamera")
     session.delete(zone)
     session.commit()
 
@@ -139,11 +175,14 @@ def list_cameras(
     return [(camera, zone) for camera, zone in session.execute(stmt).all()]
 
 
-def camera_counts(session: Session) -> dict:
-    """Fleet-wide counts for the C1 header ("6 kamera · 5 online"), ignoring filters."""
-    total, online = session.execute(
-        select(func.count(), func.count().filter(_online_filter())).select_from(Camera)
-    ).one()
+def camera_counts(session: Session, *, zone_id: int | None = None) -> dict:
+    """Counts for the C1 header, optionally zone-scoped."""
+    stmt = select(func.count(), func.count().filter(_online_filter())).select_from(
+        Camera
+    )
+    if zone_id is not None:
+        stmt = stmt.where(col(Camera.zone_id) == zone_id)
+    total, online = session.execute(stmt).one()
     return {"total": total, "online": online, "offline": total - online}
 
 
@@ -160,17 +199,16 @@ def camera_detail(camera: Camera, zone: Zone) -> dict:
         "is_active": camera.is_active,
         "status": camera_status(camera),
         "last_seen_at": iso_wib(camera.last_seen_at),
-        "zone": {"id": zone.id, "name": zone.name, "type": zone.type},
+        "zone": zone_ref(zone),
     }
 
 
-def camera_name_taken(
-    session: Session, name: str, exclude_id: int | None = None
-) -> bool:
-    stmt = select(col(Camera.id)).where(func.lower(Camera.name) == name.strip().lower())
-    if exclude_id is not None:
-        stmt = stmt.where(col(Camera.id) != exclude_id)
-    return session.execute(stmt).first() is not None
+CAMERA_CODE_LOCK = 0x43414D  # "CAM"; transaction-scoped advisory lock
+
+
+def lock_camera_codes(session: Session) -> None:
+    """Serialkan pembuatan kamera agar max+1 tidak balapan."""
+    session.execute(select(func.pg_advisory_xact_lock(CAMERA_CODE_LOCK)))
 
 
 def _next_camera_code(session: Session) -> str:
@@ -178,21 +216,12 @@ def _next_camera_code(session: Session) -> str:
     numbers = [
         int(match.group(1))
         for code in codes
-        if (match := re.match(r"^CAM-(\d+)$", code))
+        if (match := re.match(r"^CAM-(\d+)$", code, re.IGNORECASE))
     ]
-    return f"CAM-{max(numbers, default=0) + 1:02d}"
-
-
-def _camera_code_from_name(session: Session, name: str) -> str:
-    match = re.match(r"^(CAM-\d+)", name.strip(), re.IGNORECASE)
-    if match:
-        code = match.group(1).upper()
-        exists = session.execute(
-            select(col(Camera.id)).where(col(Camera.code) == code)
-        ).first()
-        if exists is None:
-            return code
-    return _next_camera_code(session)
+    next_code = f"CAM-{max(numbers, default=0) + 1:02d}"
+    if len(next_code) > CAMERA_CODE_MAX_LENGTH:
+        raise AppError(409, "CONFLICT", "Kode kamera sudah habis")
+    return next_code
 
 
 def create_camera(
@@ -202,67 +231,92 @@ def create_camera(
     stream_url: str,
     zone_id: int,
     is_active: bool,
-) -> Camera:
-    zone = session.get(Zone, zone_id)
-    if zone is None:
+) -> dict:
+    lock_camera_codes(session)
+    zone = session.execute(
+        select(Zone)
+        .where(col(Zone.id) == zone_id)
+        .with_for_update(read=True, key_share=True)
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if zone is None or not zone.is_active:
         raise AppError(
             400,
             "VALIDATION_ERROR",
             "Zona tidak ditemukan",
             [{"field": "zone_id", "message": "Zona tidak ditemukan"}],
         )
-    if camera_name_taken(session, name):
+    if name_taken(session, Camera, name):
         raise AppError(409, "CONFLICT", "Nama kamera sudah dipakai")
     camera = Camera(
         zone_id=zone_id,
-        code=_camera_code_from_name(session, name),
+        code=_next_camera_code(session),
         name=name.strip(),
         stream_url=stream_url,
         is_active=is_active,
         is_online=False,
     )
     session.add(camera)
+    session.flush()
+    result = camera_detail(camera, zone)
     session.commit()
-    session.refresh(camera)
-    return camera
+    return result
 
 
 def update_camera(
     session: Session,
-    camera: Camera,
+    camera_id: int,
     *,
     name: str,
     stream_url: str,
     zone_id: int,
     is_active: bool,
-) -> Camera:
-    if session.get(Zone, zone_id) is None:
+) -> dict:
+    camera = session.execute(
+        select(Camera)
+        .where(col(Camera.id) == camera_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if camera is None:
+        raise AppError(404, "NOT_FOUND", "Kamera tidak ditemukan")
+    zone = (
+        session.execute(
+            select(Zone)
+            .where(col(Zone.id) == zone_id)
+            .with_for_update(read=True, key_share=True)
+            .execution_options(populate_existing=True)
+        )
+        .scalars()
+        .first()
+    )
+    if zone is None or (not zone.is_active and zone_id != camera.zone_id):
         raise AppError(
             400,
             "VALIDATION_ERROR",
             "Zona tidak ditemukan",
             [{"field": "zone_id", "message": "Zona tidak ditemukan"}],
         )
-    if camera_name_taken(session, name, exclude_id=camera.id):
+    if name_taken(session, Camera, name, exclude_id=camera.id):
         raise AppError(409, "CONFLICT", "Nama kamera sudah dipakai")
     camera.name = name.strip()
     camera.stream_url = stream_url
     camera.zone_id = zone_id
     camera.is_active = is_active
-    camera.updated_at = datetime.now(UTC)
-    session.add(camera)
+    session.flush()
+    result = camera_detail(camera, zone)
     session.commit()
-    session.refresh(camera)
-    return camera
+    return result
 
 
-def delete_camera(session: Session, camera: Camera) -> None:
-    detections = session.execute(
-        select(func.count())
-        .select_from(Detection)
-        .where(col(Detection.camera_id) == camera.id)
-    ).scalar_one()
-    if detections:
-        raise AppError(409, "CONFLICT", "Kamera masih punya riwayat deteksi")
+def delete_camera(session: Session, camera_id: int) -> None:
+    camera = session.execute(
+        select(Camera)
+        .where(col(Camera.id) == camera_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if camera is None:
+        raise AppError(404, "NOT_FOUND", "Kamera tidak ditemukan")
     session.delete(camera)
     session.commit()

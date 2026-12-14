@@ -6,260 +6,260 @@
     "series": [
       {
         "bucket_start": "2026-11-16T06:00:00+07:00",
-        "in": 15,
-        "out": 15,
+        "in": 8,
+        "out": 3,
         "occupancy": 480
       },
       {
         "bucket_start": "2026-11-16T06:15:00+07:00",
-        "in": 58,
-        "out": 15,
+        "in": 8,
+        "out": 3,
         "occupancy": 523
       },
       {
         "bucket_start": "2026-11-16T06:30:00+07:00",
-        "in": 57,
-        "out": 15,
+        "in": 8,
+        "out": 2,
         "occupancy": 565
       },
       {
         "bucket_start": "2026-11-16T06:45:00+07:00",
-        "in": 59,
-        "out": 16,
+        "in": 7,
+        "out": 2,
         "occupancy": 608
       },
       {
         "bucket_start": "2026-11-16T07:00:00+07:00",
-        "in": 58,
-        "out": 16,
+        "in": 54,
+        "out": 9,
         "occupancy": 650
       },
       {
         "bucket_start": "2026-11-16T07:15:00+07:00",
-        "in": 61,
-        "out": 16,
+        "in": 54,
+        "out": 9,
         "occupancy": 695
       },
       {
         "bucket_start": "2026-11-16T07:30:00+07:00",
-        "in": 62,
-        "out": 17,
+        "in": 53,
+        "out": 9,
         "occupancy": 740
       },
       {
         "bucket_start": "2026-11-16T07:45:00+07:00",
-        "in": 62,
-        "out": 17,
+        "in": 53,
+        "out": 9,
         "occupancy": 785
       },
       {
         "bucket_start": "2026-11-16T08:00:00+07:00",
-        "in": 62,
-        "out": 17,
+        "in": 135,
+        "out": 19,
         "occupancy": 830
       },
       {
         "bucket_start": "2026-11-16T08:15:00+07:00",
-        "in": 56,
-        "out": 18,
+        "in": 135,
+        "out": 19,
         "occupancy": 868
       },
       {
         "bucket_start": "2026-11-16T08:30:00+07:00",
-        "in": 55,
-        "out": 18,
+        "in": 135,
+        "out": 19,
         "occupancy": 905
       },
       {
         "bucket_start": "2026-11-16T08:45:00+07:00",
-        "in": 56,
-        "out": 18,
+        "in": 135,
+        "out": 19,
         "occupancy": 943
       },
       {
         "bucket_start": "2026-11-16T09:00:00+07:00",
-        "in": 56,
-        "out": 19,
+        "in": 110,
+        "out": 38,
         "occupancy": 980
       },
       {
         "bucket_start": "2026-11-16T09:15:00+07:00",
-        "in": 39,
-        "out": 19,
+        "in": 110,
+        "out": 38,
         "occupancy": 1000
       },
       {
         "bucket_start": "2026-11-16T09:30:00+07:00",
-        "in": 39,
-        "out": 19,
+        "in": 109,
+        "out": 38,
         "occupancy": 1020
       },
       {
         "bucket_start": "2026-11-16T09:45:00+07:00",
-        "in": 40,
-        "out": 20,
+        "in": 109,
+        "out": 38,
         "occupancy": 1040
       },
       {
         "bucket_start": "2026-11-16T10:00:00+07:00",
-        "in": 40,
-        "out": 20,
+        "in": 79,
+        "out": 44,
         "occupancy": 1060
       },
       {
         "bucket_start": "2026-11-16T10:15:00+07:00",
-        "in": 28,
-        "out": 20,
+        "in": 79,
+        "out": 43,
         "occupancy": 1068
       },
       {
         "bucket_start": "2026-11-16T10:30:00+07:00",
-        "in": 28,
-        "out": 21,
+        "in": 79,
+        "out": 43,
         "occupancy": 1075
       },
       {
         "bucket_start": "2026-11-16T10:45:00+07:00",
-        "in": 29,
-        "out": 21,
+        "in": 79,
+        "out": 43,
         "occupancy": 1083
       },
       {
         "bucket_start": "2026-11-16T11:00:00+07:00",
-        "in": 28,
-        "out": 21,
+        "in": 64,
+        "out": 50,
         "occupancy": 1090
       },
       {
         "bucket_start": "2026-11-16T11:15:00+07:00",
-        "in": 22,
-        "out": 22,
+        "in": 64,
+        "out": 50,
         "occupancy": 1075
       },
       {
         "bucket_start": "2026-11-16T11:30:00+07:00",
-        "in": 22,
-        "out": 22,
+        "in": 64,
+        "out": 49,
         "occupancy": 1060
       },
       {
         "bucket_start": "2026-11-16T11:45:00+07:00",
-        "in": 22,
-        "out": 22,
+        "in": 63,
+        "out": 49,
         "occupancy": 1045
       },
       {
         "bucket_start": "2026-11-16T12:00:00+07:00",
-        "in": 23,
-        "out": 23,
+        "in": 74,
+        "out": 58,
         "occupancy": 1030
       },
       {
         "bucket_start": "2026-11-16T12:15:00+07:00",
-        "in": 23,
-        "out": 23,
+        "in": 74,
+        "out": 57,
         "occupancy": 1023
       },
       {
         "bucket_start": "2026-11-16T12:30:00+07:00",
-        "in": 23,
-        "out": 23,
+        "in": 74,
+        "out": 57,
         "occupancy": 1015
       },
       {
         "bucket_start": "2026-11-16T12:45:00+07:00",
-        "in": 24,
-        "out": 24,
+        "in": 73,
+        "out": 57,
         "occupancy": 1008
       },
       {
         "bucket_start": "2026-11-16T13:00:00+07:00",
-        "in": 24,
-        "out": 24,
+        "in": 92,
+        "out": 66,
         "occupancy": 1000
       },
       {
         "bucket_start": "2026-11-16T13:15:00+07:00",
-        "in": 42,
-        "out": 24,
+        "in": 92,
+        "out": 66,
         "occupancy": 1018
       },
       {
         "bucket_start": "2026-11-16T13:30:00+07:00",
-        "in": 42,
-        "out": 25,
+        "in": 92,
+        "out": 66,
         "occupancy": 1035
       },
       {
         "bucket_start": "2026-11-16T13:45:00+07:00",
-        "in": 43,
-        "out": 25,
+        "in": 91,
+        "out": 66,
         "occupancy": 1053
       },
       {
         "bucket_start": "2026-11-16T14:00:00+07:00",
-        "in": 42,
-        "out": 25,
+        "in": 89,
+        "out": 74,
         "occupancy": 1070
       },
       {
         "bucket_start": "2026-11-16T14:15:00+07:00",
-        "in": 41,
-        "out": 26,
+        "in": 89,
+        "out": 74,
         "occupancy": 1085
       },
       {
         "bucket_start": "2026-11-16T14:30:00+07:00",
-        "in": 41,
-        "out": 26,
+        "in": 89,
+        "out": 74,
         "occupancy": 1100
       },
       {
         "bucket_start": "2026-11-16T14:45:00+07:00",
-        "in": 41,
-        "out": 26,
+        "in": 89,
+        "out": 73,
         "occupancy": 1115
       },
       {
         "bucket_start": "2026-11-16T15:00:00+07:00",
-        "in": 42,
-        "out": 27,
+        "in": 77,
+        "out": 84,
         "occupancy": 1130
       },
       {
         "bucket_start": "2026-11-16T15:15:00+07:00",
-        "in": 47,
-        "out": 27,
+        "in": 77,
+        "out": 84,
         "occupancy": 1150
       },
       {
         "bucket_start": "2026-11-16T15:30:00+07:00",
-        "in": 47,
-        "out": 27,
+        "in": 76,
+        "out": 84,
         "occupancy": 1170
       },
       {
         "bucket_start": "2026-11-16T15:45:00+07:00",
-        "in": 48,
-        "out": 28,
+        "in": 76,
+        "out": 83,
         "occupancy": 1190
       },
       {
         "bucket_start": "2026-11-16T16:00:00+07:00",
-        "in": 48,
-        "out": 28,
+        "in": 98,
+        "out": 132,
         "occupancy": 1210
       },
       {
         "bucket_start": "2026-11-16T16:15:00+07:00",
-        "in": 47,
-        "out": 28,
+        "in": 98,
+        "out": 132,
         "occupancy": 1229
       },
       {
         "bucket_start": "2026-11-16T16:30:00+07:00",
-        "in": 48,
-        "out": 29,
+        "in": 98,
+        "out": 132,
         "occupancy": 1248
       }
     ]

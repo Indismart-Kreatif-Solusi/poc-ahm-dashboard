@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -8,29 +8,14 @@ from sqlalchemy import (
     DateTime,
     Index,
     Numeric,
-    UniqueConstraint,
-    func,
     text,
 )
 from sqlalchemy.dialects import postgresql
 from sqlmodel import Field, SQLModel
 
+from app.core.time import now_utc
 
-def utcnow() -> datetime:
-    return datetime.now(UTC)
-
-
-def created_at_column():
-    return Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-
-
-def updated_at_column():
-    return Column(
-        DateTime(timezone=True),
-        server_default=func.now(),
-        onupdate=func.now(),
-        nullable=False,
-    )
+from .base import created_at_column, updated_at_column
 
 
 class Floor(SQLModel, table=True):
@@ -43,11 +28,11 @@ class Floor(SQLModel, table=True):
     image_height: int | None = None
     sort_order: int = 0
     is_active: bool = True
-    created_at: datetime = Field(default_factory=utcnow, sa_column=created_at_column())
-    updated_at: datetime = Field(default_factory=utcnow, sa_column=updated_at_column())
+    created_at: datetime = Field(default_factory=now_utc, sa_column=created_at_column())
+    updated_at: datetime = Field(default_factory=now_utc, sa_column=updated_at_column())
 
     __table_args__ = (
-        UniqueConstraint("name", name="uq_floors_name"),
+        Index("uq_floors_name_lower", text("lower(name)"), unique=True),
         CheckConstraint(
             "image_width IS NULL OR image_width > 0",
             name="ck_floors_image_width",
@@ -74,8 +59,8 @@ class Zone(SQLModel, table=True):
         default=None,
         sa_column=Column(postgresql.JSONB(none_as_null=True), nullable=True),
     )
-    created_at: datetime = Field(default_factory=utcnow, sa_column=created_at_column())
-    updated_at: datetime = Field(default_factory=utcnow, sa_column=updated_at_column())
+    created_at: datetime = Field(default_factory=now_utc, sa_column=created_at_column())
+    updated_at: datetime = Field(default_factory=now_utc, sa_column=updated_at_column())
 
     __table_args__ = (
         CheckConstraint(
@@ -84,15 +69,12 @@ class Zone(SQLModel, table=True):
         ),
         CheckConstraint("capacity > 0", name="ck_zones_capacity"),
         CheckConstraint("sort_order >= 0", name="ck_zones_sort_order"),
-        CheckConstraint(
-            "shape IS NULL OR ("
-            "jsonb_typeof(shape) = 'array' AND jsonb_array_length(shape) >= 3"
-            ")",
-            name="ck_zones_shape",
-        ),
         Index("ix_zones_floor_order", "floor_id", "sort_order", "id"),
         Index("uq_zones_name_lower", text("lower(name)"), unique=True),
     )
+
+
+CAMERA_CODE_MAX_LENGTH = 20
 
 
 class Camera(SQLModel, table=True):
@@ -100,7 +82,7 @@ class Camera(SQLModel, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     zone_id: int = Field(foreign_key="zones.id", ondelete="RESTRICT")
-    code: str = Field(max_length=20)
+    code: str = Field(max_length=CAMERA_CODE_MAX_LENGTH)
     name: str = Field(max_length=100)
     stream_url: str = Field(max_length=500)
     is_active: bool = True
@@ -114,11 +96,11 @@ class Camera(SQLModel, table=True):
     position_y: Decimal | None = Field(
         default=None, sa_column=Column(Numeric(5, 4), nullable=True)
     )
-    created_at: datetime = Field(default_factory=utcnow, sa_column=created_at_column())
-    updated_at: datetime = Field(default_factory=utcnow, sa_column=updated_at_column())
+    created_at: datetime = Field(default_factory=now_utc, sa_column=created_at_column())
+    updated_at: datetime = Field(default_factory=now_utc, sa_column=updated_at_column())
 
     __table_args__ = (
-        UniqueConstraint("code", name="uq_cameras_code"),
+        Index("uq_cameras_code_lower", text("lower(code)"), unique=True),
         CheckConstraint(
             "stream_url ~ '^(rtsp|https?)://'", name="ck_cameras_stream_url"
         ),
@@ -152,7 +134,6 @@ class Detection(SQLModel, table=True):
     camera_id: int = Field(foreign_key="cameras.id", ondelete="RESTRICT")
     direction: str | None = Field(default=None, max_length=3)
     violation_type: str | None = Field(default=None, max_length=20)
-    detail: str | None = Field(default=None, max_length=200)
     snapshot_key: str | None = Field(default=None, max_length=300)
     thumbnail_key: str | None = Field(default=None, max_length=300)
     bounding_boxes: list | None = Field(
@@ -163,7 +144,7 @@ class Detection(SQLModel, table=True):
         default=None, sa_column=Column(Numeric(4, 3), nullable=True)
     )
     description: str | None = Field(default=None, max_length=300)
-    created_at: datetime = Field(default_factory=utcnow, sa_column=created_at_column())
+    created_at: datetime = Field(default_factory=now_utc, sa_column=created_at_column())
 
     __table_args__ = (
         CheckConstraint(
@@ -180,7 +161,8 @@ class Detection(SQLModel, table=True):
             name="ck_detections_violation_type",
         ),
         CheckConstraint(
-            "(kind = 'people_flow' AND direction IN ('IN', 'OUT') "
+            "(kind = 'people_flow' AND direction IS NOT NULL "
+            "AND direction IN ('IN', 'OUT') "
             "AND violation_type IS NULL AND snapshot_key IS NULL "
             "AND thumbnail_key IS NULL) OR "
             "(kind = 'safe_zone_violation' AND direction IS NULL "
@@ -199,10 +181,7 @@ class Detection(SQLModel, table=True):
             "confidence IS NULL OR (confidence >= 0 AND confidence <= 1)",
             name="ck_detections_confidence",
         ),
-        CheckConstraint(
-            "bounding_boxes IS NULL OR jsonb_typeof(bounding_boxes) = 'array'",
-            name="ck_detections_bbox",
-        ),
+        
         Index(
             "ix_detections_detected_at",
             text("detected_at DESC"),
@@ -210,27 +189,4 @@ class Detection(SQLModel, table=True):
         ),
         Index("ix_detections_zone_time", "zone_id", "detected_at"),
         Index("ix_detections_camera_time", "camera_id", "detected_at"),
-        Index(
-            "ix_detections_flow_zone_time",
-            "zone_id",
-            "detected_at",
-            postgresql_where=text("kind = 'people_flow'"),
-        ),
-        Index(
-            "ix_detections_violation_time",
-            "detected_at",
-            postgresql_where=text("kind = 'safe_zone_violation'"),
-        ),
-        Index(
-            "ix_detections_violation_zone_time",
-            "zone_id",
-            "detected_at",
-            postgresql_where=text("kind = 'safe_zone_violation'"),
-        ),
-        Index(
-            "ix_detections_violation_camera_time",
-            "camera_id",
-            "detected_at",
-            postgresql_where=text("kind = 'safe_zone_violation'"),
-        ),
     )

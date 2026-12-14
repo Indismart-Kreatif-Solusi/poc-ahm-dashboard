@@ -1,14 +1,89 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
 
 
 class Settings(BaseSettings):
     """Semua pengaturan dibaca dari file .env (mirip process.env + dotenv di Express)."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", extra="ignore", hide_input_in_errors=True
+    )
 
     PROJECT_NAME: str = "POC AHM Dashboard"
-    DATABASE_URL: str
+    POSTGRES_USER: str = Field(min_length=1)
+    POSTGRES_PASSWORD: str = Field(min_length=1)
+    POSTGRES_DB: str = Field(min_length=1)
+    POSTGRES_HOST: str = Field(min_length=1)
+    POSTGRES_PORT: int = Field(ge=1, le=65535)
     FRONTEND_HOST: str = "http://localhost:5173"
 
+    JWT_SECRET: str = ""
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_SECONDS: int | str = Field(
+        default=3600, union_mode="left_to_right"
+    )
+    ADMIN_USERNAME: str = "admin"
+    ADMIN_PASSWORD: str = ""
+    VIEWER_USERNAME: str = ""
+    VIEWER_PASSWORD: str = ""
 
-settings = Settings()
+    @property
+    def database_url(self) -> URL:
+        return URL.create(
+            "postgresql+psycopg",
+            username=self.POSTGRES_USER,
+            password=self.POSTGRES_PASSWORD,
+            host=self.POSTGRES_HOST,
+            port=self.POSTGRES_PORT,
+            database=self.POSTGRES_DB,
+        )
+
+    def validate_auth(self) -> None:
+        """Validasi konfigurasi token saat API startup, bukan saat Alembic atau seed."""
+        if not self.JWT_SECRET.strip():
+            raise ValueError("JWT_SECRET wajib diisi di .env")
+        if len(self.JWT_SECRET) < 32:
+            raise ValueError("JWT_SECRET minimal 32 karakter")
+        if self.JWT_ALGORITHM not in {"HS256", "HS384", "HS512"}:
+            raise ValueError("JWT_ALGORITHM harus HS256, HS384, atau HS512")
+        if (
+            not isinstance(self.ACCESS_TOKEN_EXPIRE_SECONDS, int)
+            or self.ACCESS_TOKEN_EXPIRE_SECONDS <= 0
+        ):
+            raise ValueError(
+                "ACCESS_TOKEN_EXPIRE_SECONDS harus berupa bilangan bulat positif"
+            )
+
+    def validate_seed(self) -> None:
+        """Validasi kredensial akun bootstrap, tanpa memerlukan pengaturan token."""
+        required = {
+            "ADMIN_USERNAME": self.ADMIN_USERNAME,
+            "ADMIN_PASSWORD": self.ADMIN_PASSWORD,
+            "VIEWER_USERNAME": self.VIEWER_USERNAME,
+            "VIEWER_PASSWORD": self.VIEWER_PASSWORD,
+        }
+        missing = [name for name, value in required.items() if not value.strip()]
+        if missing:
+            raise ValueError(f"{', '.join(missing)} wajib diisi di .env")
+        for name, value in (
+            ("ADMIN_USERNAME", self.ADMIN_USERNAME),
+            ("VIEWER_USERNAME", self.VIEWER_USERNAME),
+        ):
+            if len(value.strip()) > 50:
+                raise ValueError(f"{name} maksimal 50 karakter")
+            if "\0" in value:
+                raise ValueError(f"{name} tidak boleh mengandung karakter NUL")
+        for name, value in (
+            ("ADMIN_PASSWORD", self.ADMIN_PASSWORD),
+            ("VIEWER_PASSWORD", self.VIEWER_PASSWORD),
+        ):
+            if len(value) > 200:
+                raise ValueError(f"{name} maksimal 200 karakter")
+            if value.endswith("\0"):
+                raise ValueError(f"{name} tidak boleh berakhir dengan karakter NUL")
+        if self.ADMIN_USERNAME.strip().lower() == self.VIEWER_USERNAME.strip().lower():
+            raise ValueError("ADMIN_USERNAME dan VIEWER_USERNAME harus berbeda")
+
+
+settings = Settings()  # pyright: ignore[reportCallIssue]

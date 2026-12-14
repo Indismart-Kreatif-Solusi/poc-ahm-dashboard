@@ -33,6 +33,8 @@ export const queryKeys = {
     root: CAMERAS,
     list: (params?: QueryInput) => [...CAMERAS, "list", withParams(params)] as const,
     stream: (id: number) => [...CAMERAS, "stream", id] as const,
+    /** C6 — jumlah event per kamera (kartu Log Deteksi halaman Okupansi). */
+    eventCounts: (params?: QueryInput) => [...CAMERAS, "event-counts", withParams(params)] as const,
   },
   map: (params?: QueryInput) => [...ALL, "map", withParams(params)] as const,
 

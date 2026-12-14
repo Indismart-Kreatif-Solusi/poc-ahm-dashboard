@@ -2,6 +2,8 @@
 /* P1 — GET /predictions/summary                                       */
 /* ------------------------------------------------------------------ */
 
+import type { OccupancyStatus, ZoneRef } from "@/lib/api";
+
 export type PredictedPeak = {
   count: number;
   at: string;
@@ -50,4 +52,26 @@ export type PredictionsTimeseries = {
   /** Lebar rentang prediksi dalam persen (bukan akurasi model). */
   band_pct: number;
   series: PredictionPoint[];
+};
+
+/* ------------------------------------------------------------------ */
+/* P3 — GET /predictions/zones                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Satu baris tabel "Prediksi per Zona".
+ *
+ * `status` memakai ambang yang sama dengan O2 (aman < 85%, waspada 85-89%,
+ * kritis >= 90%) tetapi dihitung dari `predicted_utilization_pct`, bukan
+ * utilisasi saat ini.
+ */
+export type PredictionZone = {
+  zone: ZoneRef;
+  capacity: number;
+  current_count: number;
+  predicted_peak: number;
+  peak_at: string;
+  predicted_utilization_pct: number;
+  status: OccupancyStatus;
+  status_label: string;
 };

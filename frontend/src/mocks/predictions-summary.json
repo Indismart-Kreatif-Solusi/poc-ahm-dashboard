@@ -3,14 +3,26 @@
   "data": {
     "date": "2026-11-16",
     "capacity": 1800,
-    "predicted_peak": { "count": 1620, "at": "2026-11-16T17:30:00+07:00", "utilization_pct": 90 },
+    "predicted_peak": {
+      "count": 1612,
+      "at": "2026-11-16T17:00:00+07:00",
+      "utilization_pct": 90
+    },
     "zones_over_threshold": {
       "threshold_pct": 90,
       "count": 2,
       "total_zones": 5,
       "zones": [
-        { "id": 1, "name": "Area Tengah", "predicted_utilization_pct": 98 },
-        { "id": 2, "name": "Ramp Masuk", "predicted_utilization_pct": 94 }
+        {
+          "id": 1,
+          "name": "Area Tengah",
+          "predicted_utilization_pct": 98
+        },
+        {
+          "id": 2,
+          "name": "Ramp Masuk",
+          "predicted_utilization_pct": 94
+        }
       ]
     },
     "accuracy_pct": 93,

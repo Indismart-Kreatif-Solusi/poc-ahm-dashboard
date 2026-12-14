@@ -1,0 +1,35 @@
+{
+  "success": true,
+  "data": [
+    {
+      "camera": { "id": 1, "code": "CAM-01", "name": "CAM-01 Ramp Masuk", "status": "online" },
+      "zone": { "id": 2, "name": "Ramp Masuk" },
+      "event_count": 1204
+    },
+    {
+      "camera": { "id": 2, "code": "CAM-02", "name": "CAM-02 Area Tengah A", "status": "online" },
+      "zone": { "id": 1, "name": "Area Tengah" },
+      "event_count": 986
+    },
+    {
+      "camera": { "id": 3, "code": "CAM-03", "name": "CAM-03 Area Tengah B", "status": "online" },
+      "zone": { "id": 1, "name": "Area Tengah" },
+      "event_count": 912
+    },
+    {
+      "camera": { "id": 4, "code": "CAM-04", "name": "CAM-04 Blok Utara", "status": "online" },
+      "zone": { "id": 3, "name": "Blok Utara" },
+      "event_count": 744
+    },
+    {
+      "camera": { "id": 5, "code": "CAM-05", "name": "CAM-05 Blok Selatan", "status": "offline" },
+      "zone": { "id": 5, "name": "Blok Selatan" },
+      "event_count": null
+    },
+    {
+      "camera": { "id": 6, "code": "CAM-06", "name": "CAM-06 Gerbang Keluar", "status": "online" },
+      "zone": { "id": 4, "name": "Gerbang Keluar" },
+      "event_count": 1730
+    }
+  ]
+}

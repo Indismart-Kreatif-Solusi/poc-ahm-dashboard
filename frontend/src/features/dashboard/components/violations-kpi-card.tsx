@@ -1,6 +1,6 @@
 "use client";
 
-import { Shield } from "lucide-react";
+import { ShieldAlert } from "lucide-react";
 
 import { DashboardCard } from "@/components/shared/dashboard-card";
 import { DotSparkline } from "@/features/dashboard/components/dot-sparkline";
@@ -43,7 +43,7 @@ export function ViolationsKpiCard({
   return (
     <DashboardCard
       title="Pelanggaran Safe Zone"
-      icon={Shield}
+      icon={ShieldAlert}
       action={periodSelect}
       contentClassName="justify-center"
     >
