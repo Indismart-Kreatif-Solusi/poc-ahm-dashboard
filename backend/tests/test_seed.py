@@ -361,3 +361,111 @@ def test_seed_rejects_invalid_polygon(session, monkeypatch) -> None:
         seed.seed(session)
 
     session.rollback()
+
+
+@pytest.mark.parametrize("engine", [True], indirect=True, ids=["c_utf8"])
+def test_seed_links_each_camera_to_its_database_distinct_zone(
+    session: Session, zone_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ascii_zone = zone_factory(name="Blok Utara", capacity=3)
+    kelvin_zone = zone_factory(name="BloK Utara", capacity=7, is_active=False)
+    template = seed.ZONES[2]
+    monkeypatch.setattr(seed, "ZONES", [template, {**template, "name": "BloK Utara"}])
+    camera = seed.CAMERAS[0]
+    monkeypatch.setattr(seed, "CAMERAS", [
+        {**camera, "code": "CAM-A", "name": "North A", "zone": "BLOK UTARA"},
+        {**camera, "code": "CAM-B", "name": "North B", "zone": "BLOK UTARA"},
+    ])
+
+    def links():
+        return {
+            code: zone_id
+            for code, zone_id in session.execute(select(col(Camera.code), col(Camera.zone_id)))
+        }
+
+    assert seed.seed(session) == (1, 0, 2)
+    expected = {"CAM-A": ascii_zone.id, "CAM-B": kelvin_zone.id}
+    assert links() == expected
+    assert seed.seed(session) == (0, 0, 0)
+    assert links() == expected
+    assert _count(session, Zone) == 2
+    assert _count(session, Floor) == 2
+    session.refresh(ascii_zone)
+    session.refresh(kelvin_zone)
+    assert (ascii_zone.name, ascii_zone.capacity, ascii_zone.is_active) == ("Blok Utara", 3, True)
+    assert (kelvin_zone.name, kelvin_zone.capacity, kelvin_zone.is_active) == ("BloK Utara", 7, False)
+
+
+@pytest.mark.parametrize("engine", [True], indirect=True, ids=["c_utf8"])
+def test_seed_floor_creation_and_reuse_use_database_name_equality(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ascii_floor = Floor(name="Blok Lantai", sort_order=8, is_active=False)
+    session.add(ascii_floor)
+    session.flush()
+    monkeypatch.setattr(seed, "FLOOR", {**seed.FLOOR, "name": "BloK Lantai"})
+    monkeypatch.setattr(seed, "ZONES", [seed.ZONES[0]])
+    monkeypatch.setattr(seed, "CAMERAS", [])
+
+    assert seed.seed(session) == (1, 1, 0)
+    kelvin_floor = session.execute(select(Floor).where(col(Floor.name) == "BloK Lantai")).scalar_one()
+    assert session.execute(select(col(Zone.floor_id))).scalar_one() == kelvin_floor.id
+
+    monkeypatch.setattr(seed, "FLOOR", {**seed.FLOOR, "name": "BLOK LANTAI", "sort_order": 12})
+    assert seed.seed(session) == (0, 0, 0)
+    assert _count(session, Floor) == 2
+    session.refresh(ascii_floor)
+    session.refresh(kelvin_floor)
+    assert (ascii_floor.name, ascii_floor.sort_order, ascii_floor.is_active) == ("Blok Lantai", 8, False)
+    assert (kelvin_floor.name, kelvin_floor.sort_order) == ("BloK Lantai", 0)
+
+
+@pytest.mark.parametrize("engine", [True], indirect=True, ids=["c_utf8"])
+def test_seed_zone_creation_and_reuse_use_database_name_equality(
+    session: Session, zone_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    zone_factory(name="Blok Utara")
+    template = seed.ZONES[2]
+    monkeypatch.setattr(seed, "ZONES", [{**template, "name": "BloK Utara", "capacity": 7}])
+    monkeypatch.setattr(seed, "CAMERAS", [])
+    assert seed.seed(session) == (1, 1, 0)
+
+    monkeypatch.setattr(seed, "ZONES", [{**template, "name": "BLOK UTARA", "capacity": 9}])
+    assert seed.seed(session) == (0, 0, 0)
+    assert set(session.execute(select(col(Zone.name), col(Zone.capacity))).all()) == {
+        ("Blok Utara", 10), ("BloK Utara", 7)
+    }
+
+
+@pytest.mark.parametrize("engine", [True], indirect=True, ids=["c_utf8"])
+@pytest.mark.parametrize(
+    ("existing_code", "existing_name", "code", "name", "zone_name", "added"),
+    [
+        pytest.param("cam-k", "Kamera", "CAM-K", "New camera", "Ramp Masuk", 1, id="distinct-code"),
+        pytest.param("cam-K", "Kamera", "CAM-K", "New camera", "Tidak Ada", 0, id="same-code-skips-zone"),
+        pytest.param("cam-k", "Kamera", "CAM-01", "  Kamera  ", "Ramp Masuk", 1, id="distinct-name"),
+        pytest.param("cam-k", "KAMERA", "CAM-01", "  Kamera  ", "Ramp Masuk", 0, id="same-name-skips"),
+    ],
+)
+def test_seed_camera_skips_use_database_equality(
+    session: Session, zone_factory, camera_factory, monkeypatch: pytest.MonkeyPatch,
+    existing_code: str, existing_name: str, code: str, name: str, zone_name: str, added: int
+) -> None:
+    destination = zone_factory(name="Ramp Masuk")
+    existing_zone = zone_factory()
+    camera_factory(existing_zone, code=existing_code, name=existing_name, is_active=False)
+    monkeypatch.setattr(seed, "ZONES", [])
+    monkeypatch.setattr(seed, "CAMERAS", [
+        {**seed.CAMERAS[0], "code": code, "name": name, "zone": zone_name},
+    ])
+
+    assert seed.seed(session) == (1, 0, added)
+    expected: set[tuple[str, str, int | None, bool]] = {
+        (existing_code, existing_name, existing_zone.id, False),
+    }
+    if added:
+        expected.add((code, name.strip(), destination.id, True))
+    cameras = select(col(Camera.code), col(Camera.name), col(Camera.zone_id), col(Camera.is_active))
+    assert set(session.execute(cameras).all()) == expected
+    assert seed.seed(session) == (0, 0, 0)
+    assert set(session.execute(cameras).all()) == expected

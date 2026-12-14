@@ -12,7 +12,7 @@ from app.config import settings
 from app.core.security import hash_password
 from app.database import engine
 from app.models import Camera, Floor, User, Zone
-from app.services.master import lock_camera_codes
+from app.services.master import lock_camera_codes, lower_equals
 
 
 class FloorSeed(TypedDict):
@@ -224,37 +224,33 @@ def _ensure_user(
 
 def seed(session: Session) -> tuple[int, int, int]:
     settings.validate_seed()
-    floor = (
-        session.execute(
-            select(Floor).where(func.lower(col(Floor.name)) == FLOOR["name"].lower())
-        )
-        .scalars()
-        .first()
+    floor_id = session.scalar(
+        select(col(Floor.id)).where(lower_equals(col(Floor.name), FLOOR["name"]))
     )
     floors_added = 0
-    if floor is None:
+    if floor_id is None:
         floor = Floor(**FLOOR)
         session.add(floor)
         session.flush()
+        floor_id = floor.id
         floors_added = 1
 
-    floor_id = floor.id
     assert floor_id is not None
 
-    existing = set(session.execute(select(func.lower(col(Zone.name)))).scalars().all())
     zones_added = 0
-    for data in ZONES:
-        validate_polygon(data["shape"])
-        if data["name"].lower() in existing:
-            continue
-        session.add(Zone(floor_id=floor_id, **data))
-        zones_added += 1
+    # Validate all polygons before flushing the new zones.
+    with session.no_autoflush:
+        for data in ZONES:
+            validate_polygon(data["shape"])
+            existing_id = session.scalar(
+                select(col(Zone.id)).where(lower_equals(col(Zone.name), data["name"]))
+            )
+            if existing_id is not None:
+                continue
+            session.add(Zone(floor_id=floor_id, **data))
+            zones_added += 1
     session.flush()
 
-    zone_ids = {
-        name.lower(): zone_id
-        for name, zone_id in session.execute(select(col(Zone.name), col(Zone.id))).all()
-    }
     _ensure_user(
         session,
         username=settings.ADMIN_USERNAME,
@@ -278,20 +274,22 @@ def seed(session: Session) -> tuple[int, int, int]:
 
     lock_camera_codes(session)
 
-    existing_codes = set(
-        session.execute(select(func.lower(Camera.code))).scalars().all()
-    )
     cameras_added = 0
     for data in CAMERAS:
-        if data["code"].lower() in existing_codes:
+        existing_id = session.scalar(
+            select(col(Camera.id)).where(lower_equals(col(Camera.code), data["code"]))
+        )
+        if existing_id is not None:
             continue
-        zone_id = zone_ids.get(data["zone"].lower())
+        zone_id = session.scalar(
+            select(col(Zone.id)).where(lower_equals(col(Zone.name), data["zone"]))
+        )
         if zone_id is None:
             raise RuntimeError(f"Zona '{data['zone']}' untuk {data['code']} tidak ada")
         name = data["name"].strip()
-        existing_name = session.execute(
-            select(col(Camera.id)).where(func.lower(Camera.name) == name.lower())
-        ).first()
+        existing_name = session.scalar(
+            select(col(Camera.id)).where(lower_equals(col(Camera.name), name))
+        )
         if existing_name is not None:
             print(f"Seed: kamera {name!r} sudah ada dengan kode berbeda; dilewati.")
             continue
