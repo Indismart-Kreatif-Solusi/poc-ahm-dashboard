@@ -68,7 +68,9 @@ function ZoneRow({ item }: { item: OccupancyZone }) {
         </div>
       </TableCell>
       <TableCell className="tabular-nums text-muted-foreground">
-        {formatClock(item.peak.at)} · {formatNumber(item.peak.count)}
+        {item.peak
+          ? `${formatClock(item.peak.at)} · ${formatNumber(item.peak.count)}`
+          : "Belum ada data"}
       </TableCell>
       <TableCell>
         <span className={cn("inline-flex items-center gap-1 text-xs font-medium", style.text)}>
