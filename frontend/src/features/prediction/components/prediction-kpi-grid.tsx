@@ -68,13 +68,30 @@ export function PredictionKpiGrid({ params, period, onPeriodChange }: Prediction
   return (
     <Grid>
       <DashboardCard title={TITLES[0]} action={periodSelect} fillHeight contentClassName="justify-end">
-        <p className="text-2xl font-semibold text-brand-navy tabular-nums">
-          {formatNumber(peak.count)} orang
-        </p>
-        <p className="text-xs font-medium text-status-warning">
-          pukul {formatClock(peak.at)} · {peak.utilization_pct}% dari kapasitas{" "}
-          {formatNumber(data.capacity)}
-        </p>
+        {peak ? (
+          <>
+            <p className="text-2xl font-semibold text-brand-navy tabular-nums">
+              {formatNumber(peak.count)} orang
+            </p>
+            <p className="text-xs font-medium text-status-warning">
+              pukul {formatClock(peak.at)}
+              {peak.utilization_pct === null
+                ? ""
+                : ` · ${peak.utilization_pct}% dari kapasitas ${formatNumber(data.capacity)}`}
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="text-2xl font-semibold text-muted-foreground">—</p>
+            <p className="text-xs text-muted-foreground">
+              {/* Backend tidak menghitung agregat bila ada zona tanpa riwayat,
+                  jadi sebutkan berapa zona yang sudah punya prediksi. */}
+              {over.forecasted_zones < over.total_zones
+                ? `Belum ada prediksi puncak — baru ${over.forecasted_zones} dari ${over.total_zones} zona punya riwayat.`
+                : "Belum ada prediksi puncak untuk periode ini"}
+            </p>
+          </>
+        )}
       </DashboardCard>
 
       <DashboardCard title={TITLES[1]} action={periodSelect} fillHeight contentClassName="justify-end">

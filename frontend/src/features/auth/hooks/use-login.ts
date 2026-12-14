@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { login } from "@/features/auth/services/auth-service";
 import { saveSession } from "@/features/auth/session";
+import { resetSessionEndState } from "@/features/auth/session-end";
 
 /**
  * Login admin (endpoint A1).
@@ -22,6 +23,10 @@ export function useLogin() {
     // Percobaan login yang gagal tidak diulang otomatis; pengguna yang memutuskan.
     retry: false,
     onSuccess: (session) => {
+      // Siapkan lagi penjaga sesi: tab yang sama bisa login ulang setelah
+      // kedaluwarsa, dan `ended` harus kembali false agar logout otomatis
+      // berikutnya tetap jalan.
+      resetSessionEndState();
       saveSession(session);
       router.replace("/dashboard");
     },

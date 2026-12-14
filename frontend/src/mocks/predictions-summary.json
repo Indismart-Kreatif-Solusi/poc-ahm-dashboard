@@ -12,6 +12,7 @@
       "threshold_pct": 90,
       "count": 2,
       "total_zones": 5,
+      "forecasted_zones": 5,
       "zones": [
         {
           "id": 1,
