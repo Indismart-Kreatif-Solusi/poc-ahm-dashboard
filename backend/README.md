@@ -162,10 +162,11 @@ tetapi tidak tersedia pada V1–V3.
 
 O3 dan V2 menerima `15m`, `hour`, atau `day`. Default `hour` untuk `today`,
 `yesterday`, dan `custom` hingga dua tanggal; lainnya `day`, kecuali O3
-`live` memakai `15m`. Perbandingan `today` memakai kemarin hingga jam yang
-sama. Periode 7/30 hari digeser 7/30 hari; bulan berjalan tidak memiliki
-pembanding jika bulan sebelumnya terlalu pendek. Tren `null` jika pembanding
-nol atau tidak tersedia.
+`live` memakai `15m`. Tren entri O1 dan tren pelanggaran V1 membandingkan
+rentang yang dipilih dengan rentang sama panjang tepat sebelum awalnya.
+Untuk periode berjalan, hanya durasi hingga waktu request yang dibandingkan.
+Khusus `today`, pembandingnya adalah kemarin dari tengah malam WIB hingga jam
+yang sama. Tren `null` jika hitungan pembanding nol atau pembanding tidak tersedia.
 
 O1/O2 mempertahankan offset Jakarta dan pecahan detik pada cutoff dan
 puncak bila ada. O3, V2, dan P1–P3 memakai UTC jika offset historis Jakarta

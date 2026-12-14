@@ -157,14 +157,15 @@ def test_summary_without_denominators(
     assert data["change_pct_vs_previous"] == -100.0
     assert data["rate_per_1000_entries"] == {"value": 0.0, "violations": 0, "entries": 1}
 
+    violation_factory(zone, camera, at(8, day=date(2026, 1, 30)))
     violation_factory(zone, camera, at(8, day=date(2026, 2, 10)))
     frozen_now.value = at(16, day=date(2026, 3, 31))
     response = viewer_client.get(SUMMARY, params={"period": "this_month"})
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["total"] == 1
-    assert data["previous_label"] == "bulan lalu"
-    assert data["change_pct_vs_previous"] is None
+    assert data["previous_label"] == "periode sebelumnya"
+    assert data["change_pct_vs_previous"] == -50.0
 
 
 def test_summary_validation_and_auth(client, viewer_client, admin_client, frozen_now):

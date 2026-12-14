@@ -24,11 +24,6 @@ _TYPE_LABELS = {
 _PREVIOUS_LABELS: dict[ViolationPeriodName, str] = {
     "today": "kemarin",
     "yesterday": "2 hari lalu",
-    "last_7_days": "7 hari sebelumnya",
-    "last_30_days": "30 hari sebelumnya",
-    "this_month": "bulan lalu",
-    "last_month": "2 bulan lalu",
-    "custom": "periode sebelumnya",
 }
 _IS_VIOLATION = col(Detection.kind) == "safe_zone_violation"
 _IS_ENTRY = and_(col(Detection.kind) == "people_flow", col(Detection.direction) == "IN")
@@ -175,7 +170,7 @@ def summary(
             for (key, label), count in zip(_TYPE_LABELS.items(), (restricted, safety), strict=True)
         ],
         "change_pct_vs_previous": round(100 * (total - previous) / previous, 1) if previous else None,
-        "previous_label": _PREVIOUS_LABELS[period],
+        "previous_label": _PREVIOUS_LABELS.get(period, "periode sebelumnya"),
         "top_zone": top_zone,
         "top_camera": top_camera,
         "rate_per_1000_entries": {
