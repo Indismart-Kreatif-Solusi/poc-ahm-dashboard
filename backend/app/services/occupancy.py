@@ -72,12 +72,14 @@ def _floor(value: datetime, day_start: datetime, step: timedelta | None) -> date
 
 
 def current_counts(
-    session: Session, *, as_of: datetime, zone_id: int | None = None
+    session: Session, *, as_of: datetime, zone_id: int | None = None, floor_id: int | None = None
 ) -> dict[int, int]:
     """Per-zone clamped net people flow since 00:00 WIB of ``as_of``."""
     day_start = _scan_start(as_of)
     delta = func.sum(case((col(Detection.direction) == "IN", 1), else_=-1))
     active_zone_ids = select(col(Zone.id)).where(col(Zone.is_active).is_(True))
+    if floor_id is not None:
+        active_zone_ids = active_zone_ids.where(col(Zone.floor_id) == floor_id)
     stmt = (
         select(col(Detection.zone_id), delta)
         .where(

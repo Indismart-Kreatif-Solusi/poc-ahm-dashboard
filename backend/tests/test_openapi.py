@@ -36,6 +36,7 @@ _STREAM = "/api/v1/cameras/event-counts/stream"
 _CAMERA = "/api/v1/cameras/{camera_id}"
 _ME = "/api/v1/auth/me"
 _LOGOUT = "/api/v1/auth/logout"
+_MAP = "/api/v1/map"
 
 
 def test_public_openapi_documents_request_validation():
@@ -44,7 +45,7 @@ def test_public_openapi_documents_request_validation():
     assert response.status_code == 200
     spec = response.json()
     refs = set()
-    for path, method in ((_LOGIN, "post"), (_STREAM, "get"), (_CAMERA, "put")):
+    for path, method in ((_LOGIN, "post"), (_STREAM, "get"), (_CAMERA, "put"), (_MAP, "get")):
         responses = spec["paths"][path][method]["responses"]
         assert "422" not in responses, path
         assert "4XX" not in responses, path
@@ -133,3 +134,15 @@ def test_openapi_keeps_authored_responses_on_each_cache_generation():
     assert second["paths"]["/compatible"] == first["paths"]["/compatible"]
     assert second["paths"]["/authored"] == first["paths"]["/authored"]
     assert subject.openapi() is second
+
+
+def test_map_openapi_describes_one_floor_and_drawable_objects():
+    spec = TestClient(app).get("/openapi.json").json()
+    operation = spec["paths"][_MAP]["get"]
+    assert [p["name"] for p in operation["parameters"]] == ["floor"]
+    assert operation["security"] and {"200", "400", "401", "404"} <= operation["responses"].keys()
+    response = operation["responses"]["200"]["content"]["application/json"]["schema"]
+    schemas = spec["components"]["schemas"]
+    body = schemas[response["$ref"].split("/")[-1]]
+    data = schemas[body["properties"]["data"]["$ref"].split("/")[-1]]
+    assert set(data["required"]) == {"floor", "floor_plan", "updated_at", "thresholds", "zones", "cameras"}
