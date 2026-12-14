@@ -35,6 +35,7 @@ def _init_test_settings(instance: BaseSettings) -> None:
         ADMIN_PASSWORD="pytest-only-admin-password",
         VIEWER_USERNAME="viewer",
         VIEWER_PASSWORD="pytest-only-viewer-password",
+        DETECTION_MEDIA_BASE_URL="https://media.example.test/snapshots/",
     )
 
 

@@ -36,6 +36,7 @@ _STREAM = "/api/v1/cameras/event-counts/stream"
 _CAMERA = "/api/v1/cameras/{camera_id}"
 _ME = "/api/v1/auth/me"
 _LOGOUT = "/api/v1/auth/logout"
+_DETECTIONS = "/api/v1/detections"
 
 
 def test_public_openapi_documents_request_validation():
@@ -44,7 +45,7 @@ def test_public_openapi_documents_request_validation():
     assert response.status_code == 200
     spec = response.json()
     refs = set()
-    for path, method in ((_LOGIN, "post"), (_STREAM, "get"), (_CAMERA, "put")):
+    for path, method in ((_LOGIN, "post"), (_STREAM, "get"), (_CAMERA, "put"), (_DETECTIONS, "get")):
         responses = spec["paths"][path][method]["responses"]
         assert "422" not in responses, path
         assert "4XX" not in responses, path
@@ -72,7 +73,7 @@ def test_openapi_preserves_security_and_success_metadata():
         "type": "http",
         "scheme": "bearer",
     }
-    for path, method in ((_CAMERA, "put"), (_STREAM, "get"), (_ME, "get")):
+    for path, method in ((_CAMERA, "put"), (_STREAM, "get"), (_ME, "get"), (_DETECTIONS, "get")):
         assert spec["paths"][path][method]["security"] == [{"HTTPBearer": []}]
 
     for path in (_ME, "/health"):

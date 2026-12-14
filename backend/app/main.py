@@ -32,7 +32,7 @@ from app.core.middleware import (
 )
 from app.core.request_logging import RequestLoggingMiddleware, redact_exception_details
 from app.database import engine
-from app.routes import auth, cameras, occupancy, predictions, violations, zones
+from app.routes import auth, cameras, detections, occupancy, predictions, violations, zones
 from app.services.camera_event_stream import CameraEventStream
 
 settings.validate_auth()
@@ -155,12 +155,17 @@ class _HealthProbe:
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
+    detection_media_base_url = settings.require_detection_media_base_url()
     # Created eagerly but started lazily: no LISTEN session or task runs until
     # the first stream subscribes.
     stream = CameraEventStream(engine)
     health_probe = _HealthProbe(engine)
     try:
-        yield {"c6_stream": stream, "health_probe": health_probe}
+        yield {
+            "c6_stream": stream,
+            "health_probe": health_probe,
+            "detection_media_base_url": detection_media_base_url,
+        }
     finally:
         health_cleanup = asyncio.create_task(health_probe.aclose())
         try:
@@ -271,6 +276,7 @@ for router in (
     auth.router,
     zones.router,
     cameras.router,
+    detections.router,
     occupancy.router,
     violations.router,
     predictions.router,

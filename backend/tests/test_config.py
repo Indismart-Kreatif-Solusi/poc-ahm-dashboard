@@ -5,8 +5,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
-from app.config import Settings
+from app.config import Settings, settings
+from app.main import app
 
 BASE = {
     "POSTGRES_USER": "u",
@@ -66,9 +68,36 @@ def test_api_import_does_not_require_bootstrap_credentials(tmp_path, shift):
             "    with TestClient(app):\n"
             "        pass\n"
         ),
+        DETECTION_MEDIA_BASE_URL="https://media.example.test/snapshots",
         **shift_env,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "",
+        "http://bucket.s3.example.test/snapshots",
+        "https:///snapshots",
+        "https://user:secret@bucket.s3.example.test/snapshots",
+        "https://bucket.s3.example.test/snapshots?",
+        "https://bucket.s3.example.test/snapshots#",
+        "https://bucket.s3.example.test:/snapshots",
+        "https://bucket.s3.example.test:0/snapshots",
+        "https://bucket.s3.example.test:65536/snapshots",
+        "https://-bucket.s3.example.test/snapshots",
+        "https://bucket.s3.example.test/snap\tshots",
+        "https://bucket.s3.example.test/snap%zz",
+        "https://bucket.s3.example.test/" + "s" * 501,
+    ],
+)
+def test_api_startup_refuses_invalid_detection_media_prefix(prefix, monkeypatch):
+    monkeypatch.setattr(settings, "DETECTION_MEDIA_BASE_URL", prefix)
+    with pytest.raises(ValueError, match="DETECTION_MEDIA_BASE_URL") as exc, TestClient(app):
+        pytest.fail("invalid detection media prefix allowed API startup")
+    if prefix:
+        assert prefix not in str(exc.value)
 
 
 def test_runtime_engine_caps_driver_connect(tmp_path):

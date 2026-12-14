@@ -1,8 +1,9 @@
 from datetime import time
 from functools import cached_property
-from re import fullmatch
+from re import fullmatch, search
+from urllib.parse import urlsplit
 
-from pydantic import Field
+from pydantic import Field, HttpUrl
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -36,6 +37,33 @@ class Settings(BaseSettings):
     VIOLATIONS_NIGHT_SHIFT_START: str | None = None
     VIOLATIONS_NIGHT_SHIFT_END: str | None = None
     PREDICTIONS_BAND_PCT: int | str = Field(default=8, union_mode="left_to_right")
+    DETECTION_MEDIA_BASE_URL: str = ""
+
+    def require_detection_media_base_url(self) -> str:
+        """Read the public object prefix at API startup, not at Alembic or seed."""
+        value = self.DETECTION_MEDIA_BASE_URL
+        try:
+            if len(value) > 500 or search(r"[\s\x00-\x1f\x7f-\x9f?#\\]|%(?![0-9a-fA-F]{2})", value):
+                raise ValueError
+            parts = urlsplit(value)
+            if (
+                parts.scheme != "https" or not parts.hostname
+                or "@" in parts.netloc or parts.netloc.endswith(":") or parts.port == 0
+            ):
+                raise ValueError
+            url = HttpUrl(value)
+            host = url.host
+            if not host or (
+                not host.startswith("[")
+                and not all(
+                    fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+                    for label in host.removesuffix(".").split(".")
+                )
+            ):
+                raise ValueError
+        except ValueError:
+            raise ValueError("DETECTION_MEDIA_BASE_URL wajib berupa prefix URL HTTPS yang valid") from None
+        return str(url).rstrip("/")
 
     @cached_property
     def violations_night_shift(self) -> tuple[time, time] | None:

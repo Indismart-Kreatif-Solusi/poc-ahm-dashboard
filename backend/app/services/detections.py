@@ -1,0 +1,156 @@
+from datetime import datetime
+from re import fullmatch
+
+from sqlalchemy import ColumnElement, Row, Select, and_, func, or_, select
+from sqlalchemy.orm import Session
+from sqlmodel import col
+
+from app.core.errors import AppError
+from app.core.time import iso_rfc3339, to_wib
+from app.models import Camera, Detection, Zone
+from app.schemas.detections import DetectionExportQuery, DetectionListQuery
+from app.services.master import zone_type_label
+from app.services.periods import period_bounds
+
+_EVENT_LABELS = {
+    "people_flow": ("CE", "Arus orang"),
+    "safe_zone_violation": ("SZ", "Pelanggaran safe zone"),
+}
+_CAMERA_JOIN = col(Camera.id) == col(Detection.camera_id)
+
+
+def detection_date_bounds(query: DetectionExportQuery, as_of: datetime) -> tuple[datetime, datetime]:
+    start, end = query.start_date, query.end_date
+    if start is None and end is None:
+        return period_bounds("today", None, None, as_of=as_of, clamp_end_to_as_of=True)
+    if start is None or end is None:
+        field = "start_date" if start is None else "end_date"
+        message = "start_date dan end_date harus dikirim bersama"
+        raise AppError(400, "VALIDATION_ERROR", message, [{"field": field, "message": message}])
+    return period_bounds("custom", start, end, as_of=as_of, clamp_end_to_as_of=True)
+
+
+def _search_filter(q: str) -> ColumnElement[bool]:
+    name_match = col(Camera.name).icontains(q, autoescape=True)
+    match = fullmatch(r"(?:(CE|SZ)-)?([0-9]+)", q.upper())
+    if match is None:
+        return name_match
+    prefix, digits = match.groups()
+    event_id = int(digits)
+    if not 1 <= event_id <= 2**63 - 1:
+        return name_match
+    id_match: ColumnElement[bool] = col(Detection.id) == event_id
+    if prefix is not None:
+        kind = "people_flow" if prefix == "CE" else "safe_zone_violation"
+        id_match = and_(id_match, col(Detection.kind) == kind)
+    return or_(name_match, id_match)
+
+
+def _event_code(prefix: str, event_id: int) -> str:
+    return f"{prefix}-{event_id}"
+
+
+def _timestamp(value: datetime) -> str:
+    return iso_rfc3339(to_wib(value), timespec="auto")
+
+
+def _media_url(base: str, key: str | None) -> str | None:
+    return f"{base}/{key}" if key is not None else None
+
+
+def _item(row: Row, media_base_url: str) -> dict:
+    prefix, label = _EVENT_LABELS[row.kind]
+    return {
+        "id": row.id,
+        "event_code": _event_code(prefix, row.id),
+        "detected_at": _timestamp(row.detected_at),
+        "type": row.kind,
+        "type_label": label,
+        "violation_type": row.violation_type,
+        "zone": {
+            "id": row.zone_id,
+            "name": row.zone_name,
+            "type": row.zone_type,
+            "type_label": zone_type_label(row.zone_type),
+        },
+        "camera": {"id": row.camera_id, "code": row.code, "name": row.camera_name},
+        "direction": row.direction,
+        "snapshot_url": _media_url(media_base_url, row.snapshot_key),
+        "thumbnail_url": _media_url(media_base_url, row.thumbnail_key),
+    }
+
+
+def _filters(
+    session: Session,
+    query: DetectionExportQuery,
+    start: datetime,
+    end: datetime,
+) -> list[ColumnElement[bool]]:
+    detected_at = col(Detection.detected_at)
+    filters: list[ColumnElement[bool]] = [detected_at >= start, detected_at < end]
+    if query.zone_id is not None:
+        if session.scalar(select(col(Zone.id)).where(col(Zone.id) == query.zone_id)) is None:
+            raise AppError(404, "NOT_FOUND", "Zona tidak ditemukan")
+        filters.append(col(Detection.zone_id) == query.zone_id)
+    if query.camera_id is not None:
+        if session.scalar(select(col(Camera.id)).where(col(Camera.id) == query.camera_id)) is None:
+            raise AppError(404, "NOT_FOUND", "Kamera tidak ditemukan")
+        filters.append(col(Detection.camera_id) == query.camera_id)
+    if query.type is not None:
+        filters.append(col(Detection.kind) == query.type)
+    if query.direction is not None:
+        filters.append(col(Detection.direction) == query.direction)
+    if query.has_snapshot is not None:
+        key = col(Detection.snapshot_key)
+        filters.append(key.is_not(None) if query.has_snapshot else key.is_(None))
+
+    if query.q is not None:
+        filters.append(_search_filter(query.q))
+    return filters
+
+
+def _ordered_rows(
+    statement: Select, query: DetectionExportQuery, filters: list[ColumnElement[bool]]
+) -> Select:
+    detected_at = col(Detection.detected_at)
+    event_id = col(Detection.id)
+    order = (detected_at.desc(), event_id.desc()) if query.sort == "-detected_at" else (detected_at, event_id)
+    return (
+        statement.select_from(Detection)
+        .join(Zone, col(Zone.id) == col(Detection.zone_id))
+        .join(Camera, _CAMERA_JOIN)
+        .where(*filters)
+        .order_by(*order)
+    )
+
+
+def list_detections(
+    session: Session, query: DetectionListQuery, *, as_of: datetime, media_base_url: str
+) -> tuple[list[dict], dict]:
+    start, end = detection_date_bounds(query, as_of)
+    filters = _filters(session, query, start, end)
+    count = select(func.count()).select_from(Detection)
+    if query.q is not None:
+        count = count.join(Camera, _CAMERA_JOIN)
+    total = session.execute(count.where(*filters)).scalar_one()
+    meta = {
+        "page": query.page,
+        "per_page": query.per_page,
+        "total": total,
+        "total_pages": (total + query.per_page - 1) // query.per_page,
+    }
+    offset = (query.page - 1) * query.per_page
+    if offset >= total:
+        return [], meta
+
+    page = _ordered_rows(
+        select(
+            col(Detection.id), col(Detection.kind), col(Detection.detected_at), col(Detection.violation_type),
+            col(Detection.zone_id), col(Zone.name).label("zone_name"), col(Zone.type).label("zone_type"),
+            col(Detection.camera_id), col(Camera.code), col(Camera.name).label("camera_name"),
+            col(Detection.direction), col(Detection.snapshot_key), col(Detection.thumbnail_key),
+        ),
+        query,
+        filters,
+    ).offset(offset).limit(query.per_page)
+    return [_item(row, media_base_url) for row in session.execute(page)], meta

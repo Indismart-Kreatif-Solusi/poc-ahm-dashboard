@@ -9,7 +9,8 @@ Lingkungan acuan: Python 3.13, uv 0.11.13, PostgreSQL 16.
 ### Docker Compose
 
 Dari root repo, salin [`.env.example`](../.env.example) ke `.env`. Atur
-`POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, dan `JWT_SECRET`.
+`POSTGRES_USER`, `POSTGRES_PASSWORD`, dan `POSTGRES_DB`. Isi juga
+`JWT_SECRET` dan `DETECTION_MEDIA_BASE_URL` sebelum menjalankan Compose.
 Pastikan volume `ahm_dashboard_pgdata` baru atau sudah diverifikasi untuk
 konfigurasi ini; mengganti nama proyek Compose saja tidak mengisolasi volume.
 
@@ -32,17 +33,40 @@ dan `POSTGRES_PORT` sesuai server PostgreSQL yang sudah berjalan. Template
 host memakai `5433`; bila memakai database dari Compose root, gunakan port
 host yang dipublikasikan, bukan hostname `db`.
 
-Setelah konfigurasi diisi, jalankan ini **hanya untuk database baru**:
+Sebelum menjalankan `uvicorn`, isi `JWT_SECRET` dan
+`DETECTION_MEDIA_BASE_URL` di `backend/.env`. Lihat
+[Konfigurasi API dan seed](#konfigurasi-api-dan-seed) untuk format nilainya.
+
+Pasang dependensi dari `backend/`:
 
 ```bash
 uv sync --locked --python 3.13
-uv run --locked --no-sync alembic upgrade head
-uv run --locked --no-sync python -m app.seed
-uv run --locked --no-sync uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload --no-access-log --ws none
 ```
 
-Seed opsional: menambahkan lantai, zona, kamera, admin, dan viewer; tidak
-merotasi kredensial atau mengubah peran/status akun yang sudah ada.
+Untuk database baru atau skema yang belum mutakhir, pastikan `.env` menunjuk
+ke database yang benar, lalu jalankan migrasi. Lewati langkah ini jika skema
+sudah di `head`.
+
+```bash
+uv run --locked --no-sync alembic upgrade head
+```
+
+Untuk mengisi data awal pada database baru, isi kredensial seed di `backend/.env`
+dan jalankan perintah berikut. Langkah ini opsional.
+
+```bash
+uv run --locked --no-sync python -m app.seed
+```
+
+Seed menambahkan lantai, zona, kamera, admin, dan viewer tanpa merotasi
+kredensial atau mengubah peran/status akun yang sudah ada.
+
+Setelah database siap, jalankan API dengan perintah yang sama untuk database
+baru maupun yang sudah ada:
+
+```bash
+uv run --locked --no-sync uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload --no-access-log --ws none
+```
 
 ### Konfigurasi API dan seed
 
@@ -53,8 +77,14 @@ merotasi kredensial atau mengubah peran/status akun yang sudah ada.
 | `FRONTEND_HOST`                                              | Origin yang diizinkan CORS, termasuk skema dan port. Default Compose `http://localhost:3000`; template host `http://localhost:5173`. |
 | `ADMIN_USERNAME`, `VIEWER_USERNAME`                          | Wajib untuk seed; maksimal 50 karakter setelah whitespace tepi dibuang, tanpa NUL, dan harus berbeda setelah pelipatan huruf ASCII.  |
 | `ADMIN_PASSWORD`, `VIEWER_PASSWORD`                          | Wajib untuk seed; tidak boleh kosong, hanya whitespace, lebih dari 200 karakter, atau berakhir dengan NUL.                           |
+| `DETECTION_MEDIA_BASE_URL`                                   | Wajib saat API startup. Prefix HTTPS publik snapshot dan thumbnail, maksimal 500 karakter, tanpa kredensial, query, atau fragmen. Tidak diperlukan oleh Alembic atau seed. |
 | `PREDICTIONS_BAND_PCT`                                       | Pita tampilan P2, bukan interval statistik. Bilangan bulat `0..100`, default `8`.                                                    |
 | `VIOLATIONS_NIGHT_SHIFT_START`, `VIOLATIONS_NIGHT_SHIFT_END` | Dua jam WIB `HH:MM` yang berbeda, atau kosongkan keduanya untuk menonaktifkan penanda. Jadwal boleh melintasi tengah malam.          |
+
+Setel `DETECTION_MEDIA_BASE_URL` pada environment API sebelum deploy atau
+restart, misalnya `https://bucket.s3.region.amazonaws.com/snapshots`.
+Untuk deploy otomatis, isi juga di `STAGING_ENV` dan `PROD_ENV`. Backend
+tidak menghubungi S3 saat startup.
 
 ## Pengujian
 
@@ -83,6 +113,7 @@ parameter yang tersedia.
 | Z2–Z4, C2–C4        | `POST /zones`, `POST /cameras`; `PUT` atau `DELETE` pada rute dengan ID | `admin`                                                                     |
 | C6, C6b             | `GET /cameras/event-counts`, `GET /cameras/event-counts/stream`         | `admin`, `viewer`                                                           |
 | O1–O3, V1–V3, P1–P3 | `GET` untuk okupansi, pelanggaran, dan prediksi                         | `admin`, `viewer`                                                           |
+| D1                  | `GET /detections`                                                      | `admin`, `viewer`                                                           |
 
 `GET /health` di luar `/api/v1` dan tidak memerlukan autentikasi.
 
@@ -132,6 +163,25 @@ parameter yang tersedia.
   contoh publik. Tanpa filter, hitung per kamera dan tampilkan zona saat ini.
   Dengan `zone_id`, gunakan zona yang tercatat pada deteksi; sertakan kamera
   yang kini di zona itu atau punya deteksi yang cocok di sana.
+
+### Riwayat deteksi (D1)
+
+- Tanpa tanggal, daftar memakai hari ini WIB hingga sebelum waktu request.
+  Untuk histori, kirim `start_date` dan `end_date` bersama (`YYYY-MM-DD`),
+  maksimal 90 tanggal inklusif. Zona mengikuti event, bukan zona kamera
+  saat ini; kamera dan zona nonaktif tetap dapat difilter.
+- `q` mencari potongan nama kamera secara literal (abaikan kapitalisasi),
+  ID numerik, atau kode `CE-<id>` / `SZ-<id>`. Gunakan `sort=detected_at`
+  untuk urutan terlama; default `-detected_at`. ID memecah seri waktu dalam
+  arah urutan yang sama.
+- `meta.total` menghitung semua baris yang memenuhi filter sebelum
+  pagination. `has_snapshot` memeriksa key snapshot asli, bukan thumbnail:
+  untuk hitungan seluruh pelanggaran hari ini, jangan kirim filter ini.
+  Halaman di luar hasil mengembalikan daftar kosong dengan total yang sama.
+- Key snapshot atau thumbnail yang tidak ada menghasilkan URL `null`.
+  URL yang dikembalikan bersifat publik dan tidak kedaluwarsa, bukan signed
+  URL. Bearer hanya melindungi daftar D1, bukan objek S3. API tidak memeriksa
+  keberadaan objek dan tidak mengubah akses bucket.
 
 ### Stream C6
 
