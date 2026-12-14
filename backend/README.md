@@ -107,6 +107,12 @@ bukan waktu gambar diunggah. Status mengikuti O2: `safe` di bawah 85%,
 `warning` mulai 85%, `critical` mulai 90%. Daftar zona dan ringkasan halaman
 tetap berasal dari O2 dan O1; keduanya tidak otomatis terfilter per lantai.
 
+Seed Basement P1 memakai [denah 1201 × 1101](https://i.ibb.co.com/4nkKCDbK/floorplan-parking-lot.png).
+Migrasi data hanya mengganti metadata dan geometri yang masih cocok dengan
+seed lama. Bila gambar lantai sudah dikustomisasi, seluruh koordinat lantai
+itu dilewati. Simpan nilai lama sebelum upgrade instalasi nyata: downgrade
+bukan cara memulihkan koordinat yang telah diedit operator.
+
 ### Sesi dan batas permintaan
 
 - **A2:** kirim `{"refresh_token":"..."}` tanpa bearer. `data` berisi
