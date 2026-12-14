@@ -25,6 +25,9 @@ FastAPI + SQLModel + PostgreSQL + Alembic.
 | O1   | `GET`    | `/api/v1/occupancy/summary`           | `admin`, `viewer`                            |
 | O2   | `GET`    | `/api/v1/occupancy/zones`             | `admin`, `viewer`                            |
 | O3   | `GET`    | `/api/v1/occupancy/timeseries`        | `admin`, `viewer`                            |
+| V1   | `GET`    | `/api/v1/violations/summary`         | `admin`, `viewer`                            |
+| V2   | `GET`    | `/api/v1/violations/timeseries`      | `admin`, `viewer`                            |
+| V3   | `GET`    | `/api/v1/violations/breakdown`       | `admin`, `viewer`                            |
 | —    | `GET`    | `/health`                             | Publik                                       |
 
 ## Menjalankan backend secara lokal
@@ -164,7 +167,10 @@ sebagai SSE (`text/event-stream`).
 ### Okupansi (O1–O3)
 
 - Hitungan okupansi direset setiap pukul 00.00 WIB. Periode yang mencakup
-  waktu saat ini berhenti pada waktu request (batas akhir eksklusif).
+  waktu saat ini berhenti pada waktu request (batas akhir eksklusif untuk
+  deteksi). Tepat pukul 00.00 WIB, O3 menampilkan titik reset dengan okupansi,
+  masuk, dan keluar bernilai nol jika periode mencakup hari ini. Periode
+  yang sudah berakhir tidak mendapat titik tambahan.
 - Status berdasarkan persentase kapasitas: Aman di bawah 85%, Waspada
   mulai 85%, dan Kritis mulai 90%.
   Status zona memakai rasio sebelum pembulatan.
@@ -180,6 +186,56 @@ sebagai SSE (`text/event-stream`).
   belum berakhir. O3 memakai bucket per jam untuk maksimal dua tanggal WIB
   inklusif, atau per hari untuk rentang yang lebih panjang, kecuali granularity
   ditentukan secara eksplisit.
+
+### Pelanggaran (V1–V3)
+
+- `period` menerima `today` (default), `yesterday`, `last_7_days`,
+  `last_30_days`, `this_month`, `last_month`, atau `custom`. Untuk `custom`,
+  kirim `start_date` dan `end_date` (`YYYY-MM-DD`), maksimal 90 tanggal WIB
+  inklusif. Hitungan memakai `detected_at` sesuai kalender WIB; batas akhir
+  eksklusif dan tidak melewati waktu request.
+- Satu pelanggaran adalah satu baris deteksi, bukan satu orang atau insiden
+  unik. `restricted_zone` (Masuk zona terlarang) dan `safety_line` (Lewat
+  batas aman) tetap ditampilkan ketika hitungannya nol. Filter `zone_id`
+  memakai zona pada deteksi, bukan lokasi kamera saat ini. Riwayat tetap
+  dihitung jika zona atau kamera nonaktif maupun jika kamera offline. Zona
+  nonaktif yang masih ada bisa dipilih.
+- **V1:** Ringkasan mencakup total, subjenis, perubahan terhadap periode
+  pembanding, zona dan kamera dengan pelanggaran terbanyak, serta rasio per
+  1.000 entri. `top_camera.zone_name` adalah lokasi kamera saat ini tanpa
+  filter, atau nama zona yang dipilih saat memakai `zone_id`; label ini
+  tidak mengubah atribusi kejadian. Perubahan bernilai `null` bila pembanding
+  tidak tersedia atau bernilai nol, rasio bernilai `null` bila entri nol,
+  dan `top_zone` serta `top_camera` bernilai `null` bila tidak ada pelanggaran.
+- **V2:** `granularity` menerima `15m`, `hour`, atau `day`. Defaultnya `hour`
+  untuk `today`, `yesterday`, dan `custom` hingga dua tanggal; lainnya `day`.
+  Bucket kosong dihitung nol; bila periode belum berlangsung (mis. `today`
+  tepat 00.00 WIB), `series` kosong. `include_entries=true` menambahkan
+  hitungan baris `people_flow` dengan arah `IN` (termasuk nol) per bucket,
+  bukan `IN` dikurangi `OUT`. Field `entries` tidak dikirim secara default.
+  `last_24h_total` dihitung dari 24 jam sebelum waktu request, terlepas dari
+  periode yang dipilih. `peak` memilih bucket terawal jika seri, atau
+  `null` jika tidak ada pelanggaran. `top_zones` memuat hingga tiga zona
+  dalam periode, diurutkan berdasarkan hitungan terbanyak lalu ID terkecil.
+  Bucket memakai acuan tetap UTC+07:00. Untuk data sebelum 1964, offset
+  historis `Asia/Jakarta` dapat membuat batas bucket tidak sejajar dengan
+  tengah malam setempat.
+  Isi `VIOLATIONS_NIGHT_SHIFT_START` dan `VIOLATIONS_NIGHT_SHIFT_END`
+  dengan jam WIB (`HH:MM`) untuk menandai `shift: "shift_night"` pada
+  bucket `15m` dan `hour`, termasuk bucket kosong. Penanda mengikuti jam
+  mulai bucket: batas mulai inklusif, batas akhir eksklusif; jadwal boleh
+  melintasi tengah malam. Bucket harian atau di luar jadwal tetap `shift: null`.
+  Kosongkan keduanya untuk menonaktifkan penanda. Jam yang sama, format
+  tidak valid, atau hanya satu jam terisi ditolak saat startup API, tetapi
+  tidak menghambat Alembic atau seed. Untuk Compose produksi, isi variabel
+  di `.env` pada root deployment (bukan `backend/.env`). CI/CD membuat file
+  ini dari secret `PROD_ENV` untuk produksi atau `STAGING_ENV` untuk staging.
+  Jalankan ulang backend setelah mengubah jadwal (buat ulang container jika
+  memakai `env_file` Compose). Semua grafik, termasuk laporan historis,
+  memakai jadwal terbaru; jam shift tidak mengubah hitungan atau ringkasan.
+- **V3:** `group_by=type|zone|camera` wajib. Persentase memakai total periode
+  dan filter yang sama; pengelompokan zona dan kamera hanya memuat grup yang
+  punya pelanggaran, tanpa batas jumlah grup.
 
 ### Menambah fitur
 
