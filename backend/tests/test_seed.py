@@ -256,22 +256,63 @@ def test_seed_preserves_password_and_active_session_when_config_changes(
     assert refreshed.status_code == 200
 
 
-def test_seed_preserves_disabled_account_and_its_session(session, client):
+@pytest.mark.parametrize("engine", ["tr_icu"], indirect=True)
+def test_seed_reuses_ascii_account_in_turkish_locale(session, client, user_factory, monkeypatch):
+    from app.config import settings
+    from app.core.security import hash_password
+    from app.models import AuthSession, User
+
+    user = user_factory(username="Admin", role="viewer")
+    user.password_hash = hash_password("original-password")
+    session.commit()
+    session.refresh(user)  # The generation was advanced by the database trigger.
+    login = client.post(
+        "/api/v1/auth/login", json={"username": "Admin", "password": "original-password"}
+    )
+    assert login.status_code == 200
+    tokens = login.json()["data"]
+    user.username = "ADMIN"
+    session.commit()
+    session.refresh(user)
+    old_session = session.scalars(select(AuthSession)).one()
+    original = (user.id, user.password_hash, user.auth_generation)
+    assert old_session.auth_generation == user.auth_generation == 1
+
+    monkeypatch.setattr(settings, "ADMIN_USERNAME", "\t Admin \u00a0")
+    monkeypatch.setattr(settings, "ADMIN_PASSWORD", "replacement-password")
+    seed.seed(session)
+
+    assert _count(session, User) == 2  # Existing admin match plus the new viewer.
+    session.refresh(user)
+    session.refresh(old_session)
+    assert (user.id, user.password_hash, user.auth_generation) == original
+    assert (user.username, user.role, user.is_active) == ("ADMIN", "viewer", True)
+    assert old_session.revoked_at is None
+    me = client.get(
+        "/api/v1/auth/me", headers={"Authorization": f"Bearer {tokens['access_token']}"}
+    )
+    assert me.status_code == 200
+    assert me.json()["data"]["id"] == user.id
+    assert client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
+    ).status_code == 200
+
+
+def test_seed_preserves_disabled_account_without_reviving_session(session, client):
     from app.config import settings
     from app.models import User
 
     seed.seed(session)
-    admin = session.execute(
-        select(User).where(
-            func.lower(col(User.username)) == settings.ADMIN_USERNAME.lower()
-        )
-    ).scalars().one()
-    login = client.post(
-        "/api/v1/auth/login",
-        json={"username": settings.ADMIN_USERNAME, "password": settings.ADMIN_PASSWORD},
-    )
+    credentials = {
+        "username": settings.ADMIN_USERNAME,
+        "password": settings.ADMIN_PASSWORD,
+    }
+    login = client.post("/api/v1/auth/login", json=credentials)
     assert login.status_code == 200
     tokens = login.json()["data"]
+    user_id = tokens["user"]["id"]
+    admin = session.get(User, user_id)
+    assert admin is not None
     admin.is_active = False
     session.commit()
 
@@ -285,11 +326,24 @@ def test_seed_preserves_disabled_account_and_its_session(session, client):
     # Direct reactivation is test setup, not an account-management feature.
     admin.is_active = True
     session.commit()
-    assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
-    response = client.post(
+    stale_access = client.get("/api/v1/auth/me", headers=headers)
+    assert stale_access.status_code == 401
+    assert stale_access.json()["error"]["code"] == "UNAUTHORIZED"
+    stale_refresh = client.post(
         "/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
     )
-    assert response.status_code == 200
+    assert stale_refresh.status_code == 401
+    assert stale_refresh.json()["error"]["code"] == "UNAUTHORIZED"
+
+    fresh_login = client.post("/api/v1/auth/login", json=credentials)
+    assert fresh_login.status_code == 200
+    fresh_tokens = fresh_login.json()["data"]
+    me = client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {fresh_tokens['access_token']}"},
+    )
+    assert me.status_code == 200
+    assert me.json()["data"]["id"] == user_id
 
 
 def test_seed_keeps_refresh_tokens_when_password_unchanged(session):
@@ -361,3 +415,111 @@ def test_seed_rejects_invalid_polygon(session, monkeypatch) -> None:
         seed.seed(session)
 
     session.rollback()
+
+
+@pytest.mark.parametrize("engine", [True], indirect=True, ids=["c_utf8"])
+def test_seed_links_each_camera_to_its_database_distinct_zone(
+    session: Session, zone_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ascii_zone = zone_factory(name="Blok Utara", capacity=3)
+    kelvin_zone = zone_factory(name="BloK Utara", capacity=7, is_active=False)
+    template = seed.ZONES[2]
+    monkeypatch.setattr(seed, "ZONES", [template, {**template, "name": "BloK Utara"}])
+    camera = seed.CAMERAS[0]
+    monkeypatch.setattr(seed, "CAMERAS", [
+        {**camera, "code": "CAM-A", "name": "North A", "zone": "BLOK UTARA"},
+        {**camera, "code": "CAM-B", "name": "North B", "zone": "BLOK UTARA"},
+    ])
+
+    def links():
+        return {
+            code: zone_id
+            for code, zone_id in session.execute(select(col(Camera.code), col(Camera.zone_id)))
+        }
+
+    assert seed.seed(session) == (1, 0, 2)
+    expected = {"CAM-A": ascii_zone.id, "CAM-B": kelvin_zone.id}
+    assert links() == expected
+    assert seed.seed(session) == (0, 0, 0)
+    assert links() == expected
+    assert _count(session, Zone) == 2
+    assert _count(session, Floor) == 2
+    session.refresh(ascii_zone)
+    session.refresh(kelvin_zone)
+    assert (ascii_zone.name, ascii_zone.capacity, ascii_zone.is_active) == ("Blok Utara", 3, True)
+    assert (kelvin_zone.name, kelvin_zone.capacity, kelvin_zone.is_active) == ("BloK Utara", 7, False)
+
+
+@pytest.mark.parametrize("engine", [True], indirect=True, ids=["c_utf8"])
+def test_seed_floor_creation_and_reuse_use_database_name_equality(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ascii_floor = Floor(name="Blok Lantai", sort_order=8, is_active=False)
+    session.add(ascii_floor)
+    session.flush()
+    monkeypatch.setattr(seed, "FLOOR", {**seed.FLOOR, "name": "BloK Lantai"})
+    monkeypatch.setattr(seed, "ZONES", [seed.ZONES[0]])
+    monkeypatch.setattr(seed, "CAMERAS", [])
+
+    assert seed.seed(session) == (1, 1, 0)
+    kelvin_floor = session.execute(select(Floor).where(col(Floor.name) == "BloK Lantai")).scalar_one()
+    assert session.execute(select(col(Zone.floor_id))).scalar_one() == kelvin_floor.id
+
+    monkeypatch.setattr(seed, "FLOOR", {**seed.FLOOR, "name": "BLOK LANTAI", "sort_order": 12})
+    assert seed.seed(session) == (0, 0, 0)
+    assert _count(session, Floor) == 2
+    session.refresh(ascii_floor)
+    session.refresh(kelvin_floor)
+    assert (ascii_floor.name, ascii_floor.sort_order, ascii_floor.is_active) == ("Blok Lantai", 8, False)
+    assert (kelvin_floor.name, kelvin_floor.sort_order) == ("BloK Lantai", 0)
+
+
+@pytest.mark.parametrize("engine", [True], indirect=True, ids=["c_utf8"])
+def test_seed_zone_creation_and_reuse_use_database_name_equality(
+    session: Session, zone_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    zone_factory(name="Blok Utara")
+    template = seed.ZONES[2]
+    monkeypatch.setattr(seed, "ZONES", [{**template, "name": "BloK Utara", "capacity": 7}])
+    monkeypatch.setattr(seed, "CAMERAS", [])
+    assert seed.seed(session) == (1, 1, 0)
+
+    monkeypatch.setattr(seed, "ZONES", [{**template, "name": "BLOK UTARA", "capacity": 9}])
+    assert seed.seed(session) == (0, 0, 0)
+    assert set(session.execute(select(col(Zone.name), col(Zone.capacity))).all()) == {
+        ("Blok Utara", 10), ("BloK Utara", 7)
+    }
+
+
+@pytest.mark.parametrize("engine", [True], indirect=True, ids=["c_utf8"])
+@pytest.mark.parametrize(
+    ("existing_code", "existing_name", "code", "name", "zone_name", "added"),
+    [
+        pytest.param("cam-k", "Kamera", "CAM-K", "New camera", "Ramp Masuk", 1, id="distinct-code"),
+        pytest.param("cam-K", "Kamera", "CAM-K", "New camera", "Tidak Ada", 0, id="same-code-skips-zone"),
+        pytest.param("cam-k", "Kamera", "CAM-01", "  Kamera  ", "Ramp Masuk", 1, id="distinct-name"),
+        pytest.param("cam-k", "KAMERA", "CAM-01", "  Kamera  ", "Ramp Masuk", 0, id="same-name-skips"),
+    ],
+)
+def test_seed_camera_skips_use_database_equality(
+    session: Session, zone_factory, camera_factory, monkeypatch: pytest.MonkeyPatch,
+    existing_code: str, existing_name: str, code: str, name: str, zone_name: str, added: int
+) -> None:
+    destination = zone_factory(name="Ramp Masuk")
+    existing_zone = zone_factory()
+    camera_factory(existing_zone, code=existing_code, name=existing_name, is_active=False)
+    monkeypatch.setattr(seed, "ZONES", [])
+    monkeypatch.setattr(seed, "CAMERAS", [
+        {**seed.CAMERAS[0], "code": code, "name": name, "zone": zone_name},
+    ])
+
+    assert seed.seed(session) == (1, 0, added)
+    expected: set[tuple[str, str, int | None, bool]] = {
+        (existing_code, existing_name, existing_zone.id, False),
+    }
+    if added:
+        expected.add((code, name.strip(), destination.id, True))
+    cameras = select(col(Camera.code), col(Camera.name), col(Camera.zone_id), col(Camera.is_active))
+    assert set(session.execute(cameras).all()) == expected
+    assert seed.seed(session) == (0, 0, 0)
+    assert set(session.execute(cameras).all()) == expected

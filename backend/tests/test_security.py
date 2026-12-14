@@ -1,16 +1,14 @@
 import base64
 import json
+import subprocess
 import uuid
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import jwt
 import pytest
-from alembic.config import Config
-from alembic.script import ScriptDirectory
+from c6_helpers import alembic_process, disposable_engine, second_database
 from sqlalchemy import inspect
 
-from alembic import command
 from app.config import settings
 from app.core.errors import AppError
 from app.core.security import (
@@ -157,20 +155,23 @@ def test_now_utc_is_aware():
     assert now_utc().tzinfo is not None
 
 
-
 def test_auth_session_migration_refuses_unsafe_downgrade(engine):
-    root = Path(__file__).resolve().parents[1]
-    config = Config(str(root / "alembic.ini"))
-    config.set_main_option("script_location", str(root / "alembic"))
+    with second_database(engine) as url:
+        alembic_process(url, "upgrade", "0007")
+        with pytest.raises(subprocess.CalledProcessError) as exc:
+            alembic_process(url, "downgrade", "0006")
+        assert (
+            "RuntimeError: Auth session cutover is irreversible: an older backend could "
+            "accept revoked tokens. Rollback requires coordinated JWT secret rotation and "
+            "session invalidation."
+        ) in exc.value.stderr
 
-    with pytest.raises(RuntimeError):
-        # C6 is the current head; the 0007 guard must still fire when asked to
-        # downgrade past it.
-        command.downgrade(config, "0006")
-
-    expected_head = ScriptDirectory.from_config(config).get_current_head()
-    with engine.connect() as connection:
-        assert connection.exec_driver_sql(
-            "SELECT version_num FROM alembic_version"
-        ).scalar_one() == expected_head
-        assert inspect(connection).has_table("auth_sessions")
+        other = disposable_engine(url)
+        try:
+            with other.connect() as connection:
+                assert connection.exec_driver_sql(
+                    "SELECT version_num FROM alembic_version"
+                ).scalar_one() == "0007"
+                assert inspect(connection).has_table("auth_sessions")
+        finally:
+            other.dispose()

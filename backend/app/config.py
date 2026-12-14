@@ -6,6 +6,8 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
+from app.core.username import username_key
+
 
 class Settings(BaseSettings):
     """Semua pengaturan dibaca dari file .env (mirip process.env + dotenv di Express)."""
@@ -121,7 +123,7 @@ class Settings(BaseSettings):
                 raise ValueError(f"{name} maksimal 200 karakter")
             if value.endswith("\0"):
                 raise ValueError(f"{name} tidak boleh berakhir dengan karakter NUL")
-        if self.ADMIN_USERNAME.strip().lower() == self.VIEWER_USERNAME.strip().lower():
+        if username_key(self.ADMIN_USERNAME.strip()) == username_key(self.VIEWER_USERNAME.strip()):
             raise ValueError("ADMIN_USERNAME dan VIEWER_USERNAME harus berbeda")
 
 

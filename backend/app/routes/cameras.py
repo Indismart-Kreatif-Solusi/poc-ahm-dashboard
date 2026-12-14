@@ -1,11 +1,11 @@
 from typing import Annotated, Literal, cast
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from starlette.responses import StreamingResponse
 
 from app.adapters.sse import CameraEventStreamResponse, c6_stream
 from app.core.envelope import ok
-from app.deps import AdminUser, CurrentUser, DbSession
+from app.deps import AdminUser, CurrentUser, DbSession, use_repeatable_read
 from app.schemas.cameras import (
     ZONE_ID_MAX,
     ZONE_ID_MIN,
@@ -20,12 +20,12 @@ from app.services.periods import PeriodName
 router = APIRouter(prefix="/cameras", tags=["cameras"])
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(use_repeatable_read)])
 def list_cameras(
     _: CurrentUser,
     session: DbSession,
     status: Annotated[Literal["online", "offline"] | None, Query()] = None,
-    zone_id: Annotated[int | None, Query()] = None,
+    zone_id: Annotated[int | None, Query(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)] = None,
 ) -> dict:
     if zone_id is not None:
         master.ensure_zone(session, zone_id)
@@ -97,7 +97,7 @@ def camera_event_counts_stream(
 
 @router.put("/{camera_id}")
 def update_camera(
-    camera_id: int,
+    camera_id: Annotated[int, Path(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)],
     body: CameraWrite,
     session: DbSession,
     _: AdminUser,
@@ -114,6 +114,10 @@ def update_camera(
 
 
 @router.delete("/{camera_id}", status_code=204)
-def delete_camera(camera_id: int, session: DbSession, _: AdminUser) -> Response:
+def delete_camera(
+    camera_id: Annotated[int, Path(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)],
+    session: DbSession,
+    _: AdminUser,
+) -> Response:
     master.delete_camera(session, camera_id)
     return Response(status_code=204)

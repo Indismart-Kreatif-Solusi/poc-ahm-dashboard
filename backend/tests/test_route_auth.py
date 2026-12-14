@@ -184,8 +184,16 @@ def test_admin_can_write_master_data(admin_client, zone_factory, camera_factory)
     assert updated.status_code == 200
     assert deleted.status_code == 204
 
+
 def test_viewer_gets_403_before_404(viewer_client):
     response = viewer_client.put("/api/v1/zones/999999", json=ZONE_PAYLOAD)
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "FORBIDDEN"
+
+
+def test_viewer_update_zone_gets_403_before_invalid_path_id(viewer_client):
+    response = viewer_client.put("/api/v1/zones/2147483648", json=ZONE_PAYLOAD)
 
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "FORBIDDEN"
@@ -231,6 +239,26 @@ def test_invalid_token_rejected_before_body(client):
         "error": {"code": "UNAUTHORIZED", "message": "Token tidak valid"},
     }
     assert response.headers["WWW-Authenticate"] == "Bearer"
+
+
+def test_missing_token_rejected_before_invalid_query_id(client):
+    response = client.get("/api/v1/cameras", params={"zone_id": 0})
+
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert response.json()["error"]["code"] == "UNAUTHORIZED"
+
+
+def test_invalid_token_rejected_before_invalid_path_id(client):
+    response = client.put(
+        "/api/v1/zones/2147483648",
+        json=ZONE_PAYLOAD,
+        headers={"Authorization": "Bearer bukan-token"},
+    )
+
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert response.json()["error"]["code"] == "UNAUTHORIZED"
 
 
 @pytest.mark.parametrize(

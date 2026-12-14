@@ -263,12 +263,15 @@ def listener(engine: Engine) -> Iterator[Listener]:
 
 
 @contextmanager
-def second_database(engine: Engine) -> Iterator[URL]:
+def second_database(engine: Engine, *, turkish_icu: bool = False) -> Iterator[URL]:
     """Create a disposable database the main test database never touches."""
+    from conftest import _TURKISH_ICU_DDL
+
+    locale_ddl = _TURKISH_ICU_DDL if turkish_icu else ""
     name = f"c6_{uuid.uuid4().hex}_test"
     admin = engine.connect().execution_options(isolation_level="AUTOCOMMIT")
     try:
-        admin.exec_driver_sql(f'CREATE DATABASE "{name}" TEMPLATE template0')
+        admin.exec_driver_sql(f'CREATE DATABASE "{name}" TEMPLATE template0{locale_ddl}')
     finally:
         admin.close()
     try:

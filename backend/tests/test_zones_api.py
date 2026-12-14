@@ -1,6 +1,6 @@
 import pytest
 
-from app.models import Zone
+from app.models import Floor, Zone
 
 ZONE_PAYLOAD = {"name": "Zona Parkir", "type": "parking", "capacity": 20}
 
@@ -161,8 +161,19 @@ def test_update_zone(admin_client, zone_factory):
     }
 
 
-def test_update_zone_not_found(admin_client):
-    response = admin_client.put("/api/v1/zones/999999", json=ZONE_PAYLOAD)
+@pytest.mark.parametrize("zone_id", [0, -1, "not-an-id", 2_147_483_648])
+def test_update_zone_rejects_invalid_zone_id(admin_client, zone_id):
+    response = admin_client.put(f"/api/v1/zones/{zone_id}", json=ZONE_PAYLOAD)
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"][0]["field"] == "zone_id"
+
+
+@pytest.mark.parametrize("zone_id", [1, 2_147_483_647])
+def test_update_zone_not_found(admin_client, zone_id):
+    response = admin_client.put(f"/api/v1/zones/{zone_id}", json=ZONE_PAYLOAD)
 
     assert response.status_code == 404
     assert response.json()["error"] == {
@@ -194,3 +205,45 @@ def test_update_zone_allows_keeping_own_name(admin_client, zone_factory):
 
     assert response.status_code == 200
     assert response.json()["data"]["capacity"] == 8
+
+
+@pytest.mark.parametrize("engine", [True], indirect=True, ids=["c_utf8"])
+@pytest.mark.parametrize(("method", "expected_status"), [("POST", 201), ("PUT", 200)])
+def test_zone_write_uses_database_name_equality(
+    admin_client, session, floor, zone_factory, method, expected_status
+):
+    other_floor = Floor(name="Lantai Lain")
+    session.add(other_floor)
+    session.flush()
+    inactive = zone_factory(name="Blok Utara", floor_id=other_floor.id, is_active=False)
+    path = "/api/v1/zones"
+    original_id = None
+    if method == "PUT":
+        original_id = zone_factory(name="Zona Lama").id
+        path += f"/{original_id}"
+
+    conflict = admin_client.request(method, path, json={**ZONE_PAYLOAD, "name": "BLOK UTARA"})
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "CONFLICT"
+
+    response = admin_client.request(method, path, json={**ZONE_PAYLOAD, "name": "  BloK Utara  "})
+    assert response.status_code == expected_status, response.json()
+    data = response.json()["data"]
+    assert data["name"] == "BloK Utara"
+    assert data["id"] != inactive.id
+    if original_id is not None:
+        assert data["id"] == original_id
+
+    renamed = admin_client.put(
+        f"/api/v1/zones/{data['id']}", json={**ZONE_PAYLOAD, "name": "BLOK UTARA"}
+    )
+    assert renamed.status_code == 200
+    assert (renamed.json()["data"]["id"], renamed.json()["data"]["name"]) == (
+        data["id"], "BLOK UTARA"
+    )
+    stored = session.get(Zone, data["id"])
+    assert stored is not None
+    assert (stored.floor_id, stored.name) == (floor.id, "BLOK UTARA")
+    assert (inactive.floor_id, inactive.name, inactive.is_active) == (
+        other_floor.id, "Blok Utara", False
+    )

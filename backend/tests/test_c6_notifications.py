@@ -216,7 +216,7 @@ def test_c6_downgrade_keeps_data_and_disables_signal(engine):
                         }
 
                 before = counts()
-                alembic_process(url, "upgrade", "head")
+                alembic_process(url, "upgrade", "c6evt0001")
                 assert counts() == before
 
                 with listener(other) as listen:
@@ -240,7 +240,7 @@ def test_c6_downgrade_keeps_data_and_disables_signal(engine):
                         connection.commit()
                     assert listen.wait(0.5) is None
 
-                    alembic_process(url, "upgrade", "head")
+                    alembic_process(url, "upgrade", "c6evt0001")
                     with committed(other) as connection:
                         connection.exec_driver_sql(WRITER_INSERT, master.params)
                         connection.commit()

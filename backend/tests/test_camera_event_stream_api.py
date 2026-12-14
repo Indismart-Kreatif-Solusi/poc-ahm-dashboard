@@ -620,9 +620,19 @@ async def test_revoked_session_closes_idle_stream(engine):
 
 @pytest.mark.anyio
 async def test_inactive_user_closes_idle_stream(engine):
+    await _assert_user_change_closes_idle_stream(engine, reactivate=False)
+
+
+@pytest.mark.anyio
+async def test_account_generation_change_closes_idle_stream(engine):
+    await _assert_user_change_closes_idle_stream(engine, reactivate=True)
+
+
+async def _assert_user_change_closes_idle_stream(engine, *, reactivate):
     with master_rows(engine) as master, committed_auth(engine) as auth:
         _online(engine, master.camera_id)
         stream = CameraEventStream(engine)
+        task = None
         messages: list[dict] = []
         try:
             adapter = CameraEventStreamResponse(
@@ -634,6 +644,7 @@ async def test_inactive_user_closes_idle_stream(engine):
                 recheck_s=0.05,
                 send_timeout_s=1,
                 initial_timeout_s=2,
+                validate_timeout_s=1,
             )
 
             async def send(message):
@@ -641,12 +652,30 @@ async def test_inactive_user_closes_idle_stream(engine):
 
             task = asyncio.create_task(adapter(SCOPE, _idle_receive, send))
             await _wait_data(messages, 1)
-            auth.deactivate()
-            await asyncio.wait_for(task, 5)
+            with committed(engine) as connection:
+                connection.exec_driver_sql("SET LOCAL statement_timeout = '2s'")
+                connection.exec_driver_sql(
+                    "UPDATE users SET is_active = false WHERE id = %s", (auth.user_id,)
+                )
+                if reactivate:
+                    connection.exec_driver_sql(
+                        "UPDATE users SET is_active = true WHERE id = %s", (auth.user_id,)
+                    )
+                connection.commit()
+            closed, _ = await asyncio.wait({task}, timeout=2)
+            assert task in closed, "idle stream stayed open after the account changed"
+            await task
 
+            assert messages[-1] == {
+                "type": "http.response.body", "body": b"", "more_body": False
+            }
             assert len(_data(messages)) == 1
             assert stream._total == 0
         finally:
+            if task is not None and not task.done():
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
             await stream.aclose()
 
 
