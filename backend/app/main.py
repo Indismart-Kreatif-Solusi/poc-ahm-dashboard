@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from typing import cast
+from typing import Any, cast
 
 import psycopg
 from fastapi import FastAPI, Request
@@ -182,6 +182,70 @@ class _App(FastAPI):
             allow_headers=["*"],
         )
         self._request_logging = RequestLoggingMiddleware(cors, self.routes)
+
+    def openapi(self) -> dict[str, Any]:
+        previous_schema = self.openapi_schema
+        schema = super().openapi()
+        paths = schema.get("paths")
+        if schema is previous_schema or not paths:
+            return schema
+
+        # Match the full FastAPI artifact, not authored 422s that reuse its schema.
+        automatic_422 = {
+            "description": "Validation Error",
+            "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}
+            },
+        }
+        component = "AppRequestValidationError"
+        needs_validation_schema = False
+        for path_item in paths.values():
+            for method, operation in path_item.items():
+                if method not in {"get", "put", "post", "delete", "options", "head", "patch", "trace"}:
+                    continue
+                responses = operation.get("responses")
+                if not responses or responses.get("422") != automatic_422:
+                    continue
+                del responses["422"]
+                if "400" in responses:
+                    continue
+                responses["400"] = {
+                    "description": "Request validation failed",
+                    "content": {
+                        "application/json": {"schema": {"$ref": f"#/components/schemas/{component}"}}
+                    },
+                }
+                needs_validation_schema = True
+
+        if needs_validation_schema:
+            schema["components"]["schemas"][component] = {
+                "type": "object",
+                "required": ["success", "error"],
+                "properties": {
+                    "success": {"type": "boolean", "const": False},
+                    "error": {
+                        "type": "object",
+                        "required": ["code", "message"],
+                        "properties": {
+                            "code": {"type": "string", "const": "VALIDATION_ERROR"},
+                            "message": {"type": "string"},
+                            "details": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": {
+                                    "type": "object",
+                                    "required": ["field", "message"],
+                                    "properties": {
+                                        "field": {"type": "string"},
+                                        "message": {"type": "string"},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            }
+        return schema
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         await self._request_logging(scope, receive, send)

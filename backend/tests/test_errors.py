@@ -7,11 +7,13 @@ import httpx
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import select
 from sqlmodel import col
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
+from app.core import middleware
 from app.core.errors import AppError, http_exception_handler
 from app.core.middleware import (
     AuthMiddleware,
@@ -222,6 +224,157 @@ def test_stream_limit_precedes_endpoint_side_effects(chunks, status, read_count)
     else:
         assert reached
         assert response.json() == {"size": 65536}
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "headers"),
+    [
+        ("POST", "/api/v1/auth/login", {"Content-Type": "application/json"}),
+        ("OPTIONS", "/api/v1/zones", {"Access-Control-Request-Method": "POST"}),
+    ],
+    ids=["request", "preflight"],
+)
+def test_stalled_body_returns_408_with_cors(method, path, headers, monkeypatch):
+    monkeypatch.setattr(middleware, "_BODY_TIMEOUT_SECONDS", 0.05)
+    finished = False
+
+    async def request():
+        async def body():
+            nonlocal finished
+            yield b" "
+            await asyncio.sleep(0.15)
+            finished = True
+            yield b" "
+
+        async with (
+            asyncio.timeout(1),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client,
+        ):
+            return await client.request(
+                method,
+                path,
+                content=body(),
+                headers={**headers, "Origin": settings.FRONTEND_HOST},
+            )
+
+    response = asyncio.run(request())
+    assert response.status_code == 408
+    assert response.headers.get("connection") == "close"
+    assert response.headers["access-control-allow-origin"] == settings.FRONTEND_HOST
+    assert response.json()["success"] is False
+    assert response.json()["error"]["code"] == "REQUEST_TIMEOUT"
+    assert not finished
+
+
+@pytest.mark.parametrize(
+    ("frames", "expected_reads"),
+    [
+        ([(2, True), (4, True), (6, True), (8, False)], 3),
+        ([(5.25, False)], 1),
+    ],
+    ids=["regular-chunks", "immediately-ready-late-final-frame"],
+)
+def test_body_deadline_uses_total_elapsed_time(frames, expected_reads, monkeypatch):
+    async def request():
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        elapsed = 0
+        read_count = 0
+        sent = []
+        reached = False
+
+        async def receive():
+            nonlocal elapsed, read_count
+            if len(frames) > 1:
+                await asyncio.sleep(0)
+            elapsed, more_body = frames[read_count]
+            read_count += 1
+            return {"type": "http.request", "body": b"x", "more_body": more_body}
+
+        async def send(message):
+            sent.append(message)
+
+        async def endpoint(scope, receive, send):
+            nonlocal reached
+            reached = True
+            await Response()(scope, receive, send)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(loop, "time", lambda: started + elapsed)
+            scope = {"type": "http", "http_version": "2"}
+            await BufferedBodyLimitMiddleware(endpoint)(scope, receive, send)
+
+        assert [message["type"] for message in sent] == [
+            "http.response.start",
+            "http.response.body",
+        ]
+        assert sent[0]["status"] == 408
+        assert b"connection" not in dict(sent[0]["headers"])
+        assert read_count == expected_reads
+        assert not reached
+
+    asyncio.run(request())
+
+
+def test_body_deadline_does_not_limit_streaming_response(monkeypatch):
+    monkeypatch.setattr(middleware, "_BODY_TIMEOUT_SECONDS", 0.05)
+    test_app = FastAPI()
+    test_app.add_middleware(BufferedBodyLimitMiddleware)
+
+    @test_app.post("/")
+    async def endpoint(request: Request):
+        body = await request.body()
+
+        async def events():
+            yield body
+            await asyncio.sleep(0.1)
+            yield b"data: second\n\n"
+
+        return StreamingResponse(events(), media_type="text/event-stream")
+
+    async def request():
+        async with (
+            asyncio.timeout(1),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=test_app), base_url="http://test"
+            ) as client,
+        ):
+            return await client.post("/", content=b"data: first\n\n")
+
+    response = asyncio.run(request())
+    assert response.status_code == 200
+    assert response.content == b"data: first\n\ndata: second\n\n"
+
+
+@pytest.mark.parametrize(
+    ("error_type", "on_cancellation"),
+    [(TimeoutError, False), (asyncio.CancelledError, False), (TimeoutError, True)],
+    ids=["transport-timeout", "independent-cancellation", "transport-timeout-on-cancellation"],
+)
+def test_body_deadline_preserves_receive_exception(error_type, on_cancellation, monkeypatch):
+    monkeypatch.setattr(middleware, "_BODY_TIMEOUT_SECONDS", 0.05)
+    error = error_type("transport stopped")
+
+    async def request():
+        async def receive():
+            if on_cancellation:
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    raise error
+            raise error
+
+        async def unexpected(*_args):
+            pytest.fail("transport exception reached the endpoint or sent a response")
+
+        async with asyncio.timeout(1):
+            await BufferedBodyLimitMiddleware(unexpected)({"type": "http"}, receive, unexpected)
+
+    with pytest.raises(error_type) as raised:
+        asyncio.run(request())
+    assert raised.value is error
 
 
 @pytest.mark.parametrize("path", ["/api/v1/zones", "/api/v1/unknown"])

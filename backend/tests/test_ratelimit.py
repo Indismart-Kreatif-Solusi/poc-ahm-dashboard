@@ -1,10 +1,12 @@
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Event
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
-from app.core import ratelimit
+from app.core import middleware, ratelimit
 from app.core.errors import AppError
 from app.core.security import hash_password
 from app.services import auth as auth_service
@@ -27,6 +29,36 @@ def test_login_lockout_after_repeated_failures(client, user_factory, monkeypatch
     response = _login(client)
     assert response.status_code == 423
     assert response.json()["error"]["code"] == "ACCOUNT_LOCKED"
+
+
+def test_timed_out_login_does_not_consume_rate_limit(client, user_factory, monkeypatch):
+    monkeypatch.setattr(middleware, "_BODY_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(ratelimit, "MAX_ATTEMPTS", 2)
+    monkeypatch.setattr(ratelimit, "IP_MAX_ATTEMPTS", 2)
+    user_factory(username="admin")
+
+    async def check_login_quota():
+        async def incomplete_login():
+            yield b'{"username":"admin","password":"wrong"'
+            await asyncio.sleep(0.15)
+            yield b"}"
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=client.app), base_url="http://test"
+        ) as asgi_client:
+            assert (await _login(asgi_client, "wrong")).status_code == 401
+            async with asyncio.timeout(1):
+                response = await asgi_client.post(
+                    "/api/v1/auth/login",
+                    content=incomplete_login(),
+                    headers={"Content-Type": "application/json"},
+                )
+            assert response.status_code == 408
+            assert response.json()["error"]["code"] == "REQUEST_TIMEOUT"
+            assert (await _login(asgi_client, "wrong")).status_code == 401
+            assert (await _login(asgi_client)).status_code == 423
+
+    asyncio.run(check_login_quota())
 
 
 def test_successful_login_clears_failures(client, user_factory, monkeypatch):
