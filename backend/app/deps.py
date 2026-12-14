@@ -70,6 +70,8 @@ def validate_access_payload(session: Session, payload: dict) -> User:
         raise AppError(401, "UNAUTHORIZED", "Sesi tidak berlaku")
     if user is None or not user.is_active:
         raise AppError(401, "UNAUTHORIZED", "User tidak aktif")
+    if auth_session.auth_generation != user.auth_generation:
+        raise AppError(401, "UNAUTHORIZED", "Sesi tidak berlaku")
     return user
 
 

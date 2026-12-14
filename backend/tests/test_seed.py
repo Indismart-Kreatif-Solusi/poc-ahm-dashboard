@@ -256,22 +256,63 @@ def test_seed_preserves_password_and_active_session_when_config_changes(
     assert refreshed.status_code == 200
 
 
-def test_seed_preserves_disabled_account_and_its_session(session, client):
+@pytest.mark.parametrize("engine", ["tr_icu"], indirect=True)
+def test_seed_reuses_ascii_account_in_turkish_locale(session, client, user_factory, monkeypatch):
+    from app.config import settings
+    from app.core.security import hash_password
+    from app.models import AuthSession, User
+
+    user = user_factory(username="Admin", role="viewer")
+    user.password_hash = hash_password("original-password")
+    session.commit()
+    session.refresh(user)  # The generation was advanced by the database trigger.
+    login = client.post(
+        "/api/v1/auth/login", json={"username": "Admin", "password": "original-password"}
+    )
+    assert login.status_code == 200
+    tokens = login.json()["data"]
+    user.username = "ADMIN"
+    session.commit()
+    session.refresh(user)
+    old_session = session.scalars(select(AuthSession)).one()
+    original = (user.id, user.password_hash, user.auth_generation)
+    assert old_session.auth_generation == user.auth_generation == 1
+
+    monkeypatch.setattr(settings, "ADMIN_USERNAME", "\t Admin \u00a0")
+    monkeypatch.setattr(settings, "ADMIN_PASSWORD", "replacement-password")
+    seed.seed(session)
+
+    assert _count(session, User) == 2  # Existing admin match plus the new viewer.
+    session.refresh(user)
+    session.refresh(old_session)
+    assert (user.id, user.password_hash, user.auth_generation) == original
+    assert (user.username, user.role, user.is_active) == ("ADMIN", "viewer", True)
+    assert old_session.revoked_at is None
+    me = client.get(
+        "/api/v1/auth/me", headers={"Authorization": f"Bearer {tokens['access_token']}"}
+    )
+    assert me.status_code == 200
+    assert me.json()["data"]["id"] == user.id
+    assert client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
+    ).status_code == 200
+
+
+def test_seed_preserves_disabled_account_without_reviving_session(session, client):
     from app.config import settings
     from app.models import User
 
     seed.seed(session)
-    admin = session.execute(
-        select(User).where(
-            func.lower(col(User.username)) == settings.ADMIN_USERNAME.lower()
-        )
-    ).scalars().one()
-    login = client.post(
-        "/api/v1/auth/login",
-        json={"username": settings.ADMIN_USERNAME, "password": settings.ADMIN_PASSWORD},
-    )
+    credentials = {
+        "username": settings.ADMIN_USERNAME,
+        "password": settings.ADMIN_PASSWORD,
+    }
+    login = client.post("/api/v1/auth/login", json=credentials)
     assert login.status_code == 200
     tokens = login.json()["data"]
+    user_id = tokens["user"]["id"]
+    admin = session.get(User, user_id)
+    assert admin is not None
     admin.is_active = False
     session.commit()
 
@@ -285,11 +326,24 @@ def test_seed_preserves_disabled_account_and_its_session(session, client):
     # Direct reactivation is test setup, not an account-management feature.
     admin.is_active = True
     session.commit()
-    assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
-    response = client.post(
+    stale_access = client.get("/api/v1/auth/me", headers=headers)
+    assert stale_access.status_code == 401
+    assert stale_access.json()["error"]["code"] == "UNAUTHORIZED"
+    stale_refresh = client.post(
         "/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
     )
-    assert response.status_code == 200
+    assert stale_refresh.status_code == 401
+    assert stale_refresh.json()["error"]["code"] == "UNAUTHORIZED"
+
+    fresh_login = client.post("/api/v1/auth/login", json=credentials)
+    assert fresh_login.status_code == 200
+    fresh_tokens = fresh_login.json()["data"]
+    me = client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {fresh_tokens['access_token']}"},
+    )
+    assert me.status_code == 200
+    assert me.json()["data"]["id"] == user_id
 
 
 def test_seed_keeps_refresh_tokens_when_password_unchanged(session):

@@ -4,12 +4,13 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TypedDict
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlmodel import col
 
 from app.config import settings
 from app.core.security import hash_password
+from app.core.username import username_key, username_key_sql
 from app.database import engine
 from app.models import Camera, Floor, User, Zone
 from app.services.master import lock_camera_codes, lower_equals
@@ -200,7 +201,7 @@ def _ensure_user(
     existing = (
         session.execute(
             select(User)
-            .where(func.lower(User.username) == username.lower())
+            .where(username_key_sql(col(User.username)) == username_key(username))
             .with_for_update()
         )
         .scalars()

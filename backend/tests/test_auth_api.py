@@ -1,11 +1,19 @@
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import jwt
 import pytest
+from c6_helpers import committed
+from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.core.security import hash_password
 from app.core.time import iso_wib
+from app.database import get_session
+from app.main import app
 from app.models import AuthSession, RefreshToken
 
 
@@ -13,6 +21,130 @@ def _login(client, username, password="secret"):
     return client.post(
         "/api/v1/auth/login", json={"username": username, "password": password}
     )
+
+
+@pytest.fixture
+def committed_client(engine, monkeypatch):
+    def real_session():
+        with Session(engine, expire_on_commit=False) as session:
+            yield session
+
+    monkeypatch.setitem(app.dependency_overrides, get_session, real_session)
+    with TestClient(app) as client:
+        yield client
+
+
+@pytest.fixture
+def committed_account(engine):
+    ids = []
+    password_hash = hash_password("secret")
+
+    def create():
+        username = f"account-{uuid4().hex}"
+        with committed(engine) as connection:
+            user_id = connection.exec_driver_sql(
+                "INSERT INTO users (username, password_hash, full_name, position, shift) "
+                "VALUES (%s, %s, 'Test User', 'Safety Officer', 'Shift 1') RETURNING id",
+                (username, password_hash),
+            ).scalar_one()
+            connection.commit()
+        ids.append(user_id)
+        return user_id, username
+
+    yield create
+
+    with committed(engine) as connection:
+        for user_id in ids:
+            connection.exec_driver_sql("DELETE FROM users WHERE id = %s", (user_id,))
+        connection.commit()
+
+
+def _issued_pair(client, username, password="secret"):
+    response = _login(client, username, password)
+    assert response.status_code == 200
+    return response.json()["data"]
+
+
+def _session_responses(client, pair):
+    access = client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {pair['access_token']}"},
+    )
+    refresh = client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": pair["refresh_token"]}
+    )
+    return access, refresh
+
+
+@pytest.mark.parametrize("change", ["disable_reenable", "password_hash"])
+def test_account_security_change_revokes_existing_sessions(
+    committed_client, committed_account, engine, change
+):
+    user_id, username = committed_account()
+    _, other_username = committed_account()
+    pairs = [_issued_pair(committed_client, username) for _ in range(2)]
+    other_pair = _issued_pair(committed_client, other_username)
+
+    password = "secret"
+    with committed(engine) as connection:
+        if change == "disable_reenable":
+            connection.exec_driver_sql(
+                "UPDATE users SET is_active = false WHERE id = %s", (user_id,)
+            )
+            connection.commit()
+            connection.exec_driver_sql(
+                "UPDATE users SET is_active = true WHERE id = %s", (user_id,)
+            )
+        else:
+            password = "new-secret"
+            connection.exec_driver_sql(
+                "UPDATE users SET password_hash = %s WHERE id = %s",
+                (hash_password(password), user_id),
+            )
+        connection.commit()
+
+    old_responses = [
+        response
+        for pair in pairs
+        for response in _session_responses(committed_client, pair)
+    ]
+    new_pair = _issued_pair(committed_client, username, password)
+    for valid_pair in (other_pair, new_pair):
+        responses = _session_responses(committed_client, valid_pair)
+        assert [r.status_code for r in responses] == [200, 200]
+    assert [r.status_code for r in old_responses] == [401, 401, 401, 401]
+    assert all(r.json()["error"]["code"] == "UNAUTHORIZED" for r in old_responses)
+
+
+@pytest.mark.parametrize("change", ["profile", "no_op", "rollback"])
+def test_ordinary_user_update_preserves_sessions(
+    committed_client, committed_account, engine, change
+):
+    user_id, username = committed_account()
+    pair = _issued_pair(committed_client, username)
+
+    with committed(engine) as connection:
+        if change == "profile":
+            connection.exec_driver_sql(
+                "UPDATE users SET full_name = 'Updated name' WHERE id = %s", (user_id,)
+            )
+        elif change == "no_op":
+            connection.exec_driver_sql(
+                "UPDATE users SET is_active = is_active, password_hash = password_hash "
+                "WHERE id = %s",
+                (user_id,),
+            )
+        else:
+            connection.exec_driver_sql(
+                "UPDATE users SET is_active = false, password_hash = %s WHERE id = %s",
+                (hash_password("rolled-back-password"), user_id),
+            )
+            connection.rollback()
+        if change != "rollback":
+            connection.commit()
+
+    responses = _session_responses(committed_client, pair)
+    assert [r.status_code for r in responses] == [200, 200]
 
 
 def test_login_and_me(client, user_factory, session):
@@ -39,6 +171,36 @@ def test_login_and_me(client, user_factory, session):
 
     session.refresh(user)
     assert iso_wib(user.last_login_at) == data["user"]["last_login_at"]
+
+
+@pytest.mark.parametrize("engine", ["tr_icu"], indirect=True)
+def test_login_ascii_variants_resolve_same_id_in_turkish_locale(client, user_factory, session):
+    from app.services.auth import login
+
+    user = user_factory(username="ADMIN")
+    for alias in ("Admin", "\t ADMIN \u00a0"):
+        response = _login(client, alias)
+        assert response.status_code == 200
+        data = response.json()["data"]["user"]
+        assert (data["id"], data["username"]) == (user.id, "ADMIN")
+    data = login(session, "\t Admin \u00a0", "secret")["user"]
+    assert (data["id"], data["username"]) == (user.id, "ADMIN")
+
+
+@pytest.mark.parametrize("engine", ["tr_icu"], indirect=True)
+def test_login_keeps_non_ascii_usernames_distinct(client, user_factory):
+    upper = user_factory(username="É", password_hash=hash_password("upper-password"))
+    try:
+        lower = user_factory(username="é", password_hash=hash_password("lower-password"))
+    except IntegrityError:
+        raise AssertionError("The database rejected a distinct non-ASCII username.") from None
+    for user, password, other_password in (
+        (upper, "upper-password", "lower-password"),
+        (lower, "lower-password", "upper-password"),
+    ):
+        assert _login(client, user.username, other_password).status_code == 401
+        result = _issued_pair(client, user.username, password)
+        assert (result["user"]["id"], result["user"]["username"]) == (user.id, user.username)
 
 
 def test_me_requires_token(client):
@@ -114,7 +276,6 @@ def test_refresh_reuse_revokes_family(client, user_factory):
     assert reused.status_code == 401
     assert reused.json()["error"]["code"] == "UNAUTHORIZED"
 
-    # Token hasil rotasi pertama juga dicabut saat reuse terdeteksi.
     rotated = first.json()["data"]["refresh_token"]
     assert (
         client.post("/api/v1/auth/refresh", json={"refresh_token": rotated}).status_code

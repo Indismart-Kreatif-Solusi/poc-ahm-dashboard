@@ -125,6 +125,12 @@ def test_offline_alembic_ignores_invalid_night_shift(tmp_path, invalid_night_shi
     )
     assert result.returncode == 0, result.stderr
     assert "CREATE TABLE alembic_version" in result.stdout
+    assert result.stdout.startswith("BEGIN;")
+    cutoff = result.stdout.index("LOCK TABLE users IN ACCESS EXCLUSIVE MODE")
+    add_key = result.stdout.index("CREATE UNIQUE INDEX uq_users_username_ascii_key")
+    drop_key = result.stdout.index("DROP INDEX uq_users_username_lower")
+    advance = result.stdout.index("'authname0001' WHERE")
+    assert cutoff < add_key < drop_key < advance < result.stdout.index("COMMIT;")
     assert result.stdout.rstrip().endswith("COMMIT;")
 
 
@@ -164,6 +170,13 @@ def test_invalid_token_expiry_does_not_block_db_or_seed_settings():
     with pytest.raises(ValueError, match="ACCESS_TOKEN_EXPIRE_SECONDS") as exc:
         settings.validate_auth()
     assert "invalid-api-expiry" not in str(exc.value)
+
+
+def test_bootstrap_username_pair_uses_only_ascii_case_equivalence():
+    accounts = {"ADMIN_PASSWORD": "one", "VIEWER_PASSWORD": "two"}
+    _settings(**accounts, ADMIN_USERNAME="\t ÉI ", VIEWER_USERNAME="éi").validate_seed()
+    with pytest.raises(ValueError, match="ADMIN_USERNAME dan VIEWER_USERNAME"):
+        _settings(**accounts, ADMIN_USERNAME="\t ÉI ", VIEWER_USERNAME="Éi").validate_seed()
 
 
 def test_database_url_encodes_raw_credentials():
