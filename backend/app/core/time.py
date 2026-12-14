@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 WIB = ZoneInfo("Asia/Jakarta")
@@ -20,8 +21,18 @@ def iso_wib(value: datetime | None) -> str | None:
     return to_wib(value).isoformat(timespec="seconds")
 
 
+def iso_rfc3339(
+    value: datetime, *, timespec: Literal["auto", "seconds"] = "seconds"
+) -> str:
+    """Serialisasi datetime timezone-aware; konversi ke UTC untuk offset sub-menit."""
+    offset = value.utcoffset()
+    assert offset is not None
+    if offset.total_seconds() % 60:
+        value = value.astimezone(UTC)
+    return value.isoformat(timespec=timespec)
+
+
 def wib_day(value: datetime) -> date:
-    """Tanggal kalender WIB untuk sebuah timestamp."""
     return to_wib(value).date()
 
 

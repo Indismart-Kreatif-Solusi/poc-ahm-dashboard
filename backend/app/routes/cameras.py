@@ -1,4 +1,3 @@
-from datetime import date
 from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
@@ -13,8 +12,10 @@ from app.schemas.cameras import (
     CameraEventStreamQuery,
     CameraWrite,
 )
+from app.schemas.common import IsoDate
 from app.services import camera_events, master
 from app.services.camera_event_stream import CameraEventStream
+from app.services.periods import PeriodName
 
 router = APIRouter(prefix="/cameras", tags=["cameras"])
 
@@ -53,9 +54,9 @@ def create_camera(
 def camera_event_counts(
     _: CurrentUser,
     session: DbSession,
-    period: Annotated[camera_events.PeriodName, Query()] = "today",
-    start_date: Annotated[date | None, Query()] = None,
-    end_date: Annotated[date | None, Query()] = None,
+    period: Annotated[PeriodName, Query()] = "today",
+    start_date: Annotated[IsoDate | None, Query()] = None,
+    end_date: Annotated[IsoDate | None, Query()] = None,
     zone_id: Annotated[int | None, Query(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)] = None,
 ) -> dict:
     if zone_id is not None:
