@@ -112,6 +112,10 @@ parameter yang tersedia.
 | D3                  | `GET /detections/export`                                                | `admin`, `viewer`                                                           |
 | M1                  | `GET /map`                                                              | `admin`, `viewer`                                                           |
 
+`GET /health` di luar `/api/v1` dan tidak memerlukan autentikasi. `200`
+berisi `{"status":"ok"}`; `503` berarti probe koneksi database gagal atau
+sedang tidak tersedia, bukan hasil pemeriksaan seluruh layanan.
+
 ### Peta Area (M1)
 
 `GET /api/v1/map` mengembalikan denah lantai aktif ber-ID terkecil. Gunakan
@@ -172,9 +176,13 @@ writer lain.
   lagi sebelum kedaluwarsa mencabut sesi. Refresh normal tidak mencabut
   access token sebelumnya. Sesi dan refresh token berakhir paling lambat
   8 jam sejak login. Request yang sudah lolos autentikasi tidak dibatalkan.
+  JWT refresh yang kedaluwarsa mendapat `401 TOKEN_EXPIRED`; token tidak
+  sah atau sesi yang ditolak mendapat `401 UNAUTHORIZED`.
 - **A3:** logout mencabut sesi dan mengembalikan `204`. Kirim bearer valid
   dan refresh token yang tercatat untuk sesi yang sama; refresh token boleh
   sudah dirotasi atau kedaluwarsa.
+- **A2/A3** dapat mendapat `503 SERVICE_UNAVAILABLE` jika lock sesi sibuk.
+  Galat itu bukan tanda sesi dicabut.
 - **Login dan seed:** whitespace tepi username input dibuang, hanya huruf
   ASCII `A`–`Z` disamakan dengan `a`–`z`, dan ejaan tersimpan tidak diubah.
   Kata sandi tidak dipangkas; NUL di akhir kata sandi login ditolak dengan `400`.
