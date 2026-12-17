@@ -252,8 +252,7 @@ def test_peak_uses_exact_event_time_and_pre_start_state(
         start=midday,
         end=AS_OF,
         zone_id=None,
-        with_peaks=True,
-        with_cameras=False,
+        with_details=True,
     )
     assert rows[0]["peak"] == {"count": 2, "at": iso_wib(midday)}
 
