@@ -40,13 +40,19 @@ def test_every_api_route_is_public_or_authenticated():
         if not path.startswith("/api/v1") or path in PUBLIC_PATHS:
             continue
         assert getattr(route, "dependant", None) is not None, path
-        assert "get_current_user" in _dependency_names(route), path
+        names = _dependency_names(route)
+        if path == "/api/v1/detections/export":
+            assert "require_verified_access_payload" in names, path
+            assert "get_session" not in names, path
+        else:
+            assert "get_current_user" in names, path
         checked.add(path)
     assert "/api/v1/auth/me" in checked
     assert "/api/v1/auth/logout" in checked
     assert "/api/v1/zones" in checked
     assert "/api/v1/cameras/event-counts" in checked
     assert "/api/v1/cameras/event-counts/stream" in checked
+    assert "/api/v1/detections/export" in checked
 
 
 def _camera_payload(zone_id: int) -> dict:

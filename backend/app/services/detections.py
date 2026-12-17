@@ -1,12 +1,14 @@
-from datetime import datetime
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
+from datetime import date, datetime
 from re import fullmatch
 
-from sqlalchemy import ColumnElement, Row, Select, and_, func, or_, select
+from sqlalchemy import ColumnElement, Row, Select, and_, event, func, or_, select
 from sqlalchemy.orm import Session
 from sqlmodel import col
 
 from app.core.errors import AppError
-from app.core.time import iso_rfc3339, to_wib
+from app.core.time import iso_rfc3339, to_wib, wib_day
 from app.models import Camera, Detection, Zone
 from app.schemas.detections import DetectionExportQuery, DetectionListQuery
 from app.services.master import zone_type_label
@@ -17,6 +19,7 @@ _EVENT_LABELS = {
     "safe_zone_violation": ("SZ", "Pelanggaran safe zone"),
 }
 _CAMERA_JOIN = col(Camera.id) == col(Detection.camera_id)
+_ExportRow = tuple[str, str, str, str, str, str | None, str | None]
 
 
 def detection_date_bounds(query: DetectionExportQuery, as_of: datetime) -> tuple[datetime, datetime]:
@@ -85,14 +88,19 @@ def _filters(
     query: DetectionExportQuery,
     start: datetime,
     end: datetime,
+    before_sql: Callable[[], None] | None = None,
 ) -> list[ColumnElement[bool]]:
     detected_at = col(Detection.detected_at)
     filters: list[ColumnElement[bool]] = [detected_at >= start, detected_at < end]
     if query.zone_id is not None:
+        if before_sql is not None:
+            before_sql()
         if session.scalar(select(col(Zone.id)).where(col(Zone.id) == query.zone_id)) is None:
             raise AppError(404, "NOT_FOUND", "Zona tidak ditemukan")
         filters.append(col(Detection.zone_id) == query.zone_id)
     if query.camera_id is not None:
+        if before_sql is not None:
+            before_sql()
         if session.scalar(select(col(Camera.id)).where(col(Camera.id) == query.camera_id)) is None:
             raise AppError(404, "NOT_FOUND", "Kamera tidak ditemukan")
         filters.append(col(Detection.camera_id) == query.camera_id)
@@ -154,3 +162,71 @@ def list_detections(
         filters,
     ).offset(offset).limit(query.per_page)
     return [_item(row, media_base_url) for row in session.execute(page)], meta
+
+
+def _export_row(row: Row, media_base_url: str) -> _ExportRow:
+    prefix, label = _EVENT_LABELS[row.kind]
+    return (
+        _timestamp(row.detected_at),
+        _event_code(prefix, row.id),
+        label,
+        row.zone_name,
+        row.camera_name,
+        row.direction,
+        _media_url(media_base_url, row.snapshot_key),
+    )
+
+
+@contextmanager
+def open_export_rows(
+    session: Session,
+    query: DetectionExportQuery,
+    *,
+    bounds: tuple[datetime, datetime],
+    media_base_url: str,
+    batch_rows: int,
+    before_sql: Callable[[], None] | None = None,
+) -> Iterator[tuple[date, date, Iterator[_ExportRow]]]:
+    """Stream rows within the caller's repeatable-read transaction."""
+    start, end = bounds
+    filters = _filters(session, query, start, end, before_sql)
+    start_date = query.start_date or wib_day(start)
+    end_date = query.end_date or start_date
+    statement = _ordered_rows(
+        select(
+            col(Detection.id), col(Detection.kind), col(Detection.detected_at),
+            col(Zone.name).label("zone_name"), col(Camera.name).label("camera_name"),
+            col(Detection.direction), col(Detection.snapshot_key),
+        ),
+        query,
+        filters,
+    )
+    statement = statement.execution_options(yield_per=batch_rows)
+    if before_sql is None:
+        result = session.execute(statement)
+    else:
+        def check_initial_fetch(*_args: object) -> None:
+            before_sql()
+
+        before_sql()
+        connection = session.connection()
+        # SQLAlchemy fetches one row inside execute(), immediately after DECLARE.
+        event.listen(connection, "after_cursor_execute", check_initial_fetch)
+        try:
+            before_sql()
+            result = session.execute(statement)
+        finally:
+            event.remove(connection, "after_cursor_execute", check_initial_fetch)
+
+    def checked_rows() -> Iterator[_ExportRow]:
+        iterator = iter(result)
+        while True:
+            if before_sql is not None:
+                before_sql()
+            row = next(iterator, None)
+            if row is None:
+                return
+            yield _export_row(row, media_base_url)
+
+    with closing(result):
+        yield start_date, end_date, checked_rows()

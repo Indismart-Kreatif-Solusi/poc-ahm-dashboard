@@ -1,15 +1,18 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 
+from app.adapters.detection_export import DetectionExportResponse
 from app.core import time
 from app.core.envelope import ok
 from app.deps import (
     CurrentUser,
     DbSession,
+    require_verified_access_payload,
     use_repeatable_read,
 )
 from app.schemas.detections import (
+    DetectionExportQuery,
     DetectionListQuery,
     DetectionListResponse,
 )
@@ -53,3 +56,61 @@ def detection_list(
         media_base_url=request.state.detection_media_base_url,
     )
     return ok(data, meta)
+
+
+@router.get(
+    "/export",
+    status_code=200,
+    response_class=Response,
+    response_model=None,
+    responses={
+        200: {
+            "description": "Ekspor History Deteksi",
+            "content": {"text/csv": {"schema": {"type": "string", "format": "binary"}}},
+            "headers": {
+                "Content-Disposition": {
+                    "description": 'attachment; filename="history-deteksi_{start_date}_{end_date}.csv"',
+                    "schema": {"type": "string"},
+                },
+            },
+        },
+        401: {
+            "model": ErrorResponse,
+            "description": "Bearer atau sesi tidak valid atau kedaluwarsa",
+        },
+        404: {
+            "model": ErrorResponse,
+            "description": "`NOT_FOUND`: zona atau kamera filter tidak ditemukan",
+        },
+        503: {
+            "model": ErrorResponse,
+            "description": "`SERVICE_UNAVAILABLE`: ekspor sibuk atau waktu persiapan habis",
+        },
+    },
+)
+async def detection_export(
+    request: Request,
+    payload: Annotated[dict, Depends(require_verified_access_payload)],
+    query: Annotated[DetectionExportQuery, Query()],
+) -> DetectionExportResponse:
+    """Unduh CSV menggunakan filter, urutan, dan zona historis seperti daftar
+    deteksi, tanpa `page` atau `per_page`. `q` mencari bagian nama kamera
+    tanpa membedakan kapitalisasi, atau mencocokkan ID/kode event. Parameter
+    `has_snapshot` memfilter apakah key snapshot tercatat, tanpa mengecek
+    thumbnail atau keberadaan objek di CDN.
+
+    Kirim `start_date` dan `end_date` bersama (YYYY-MM-DD, WIB, maksimal 90 hari
+    inklusif), atau hilangkan keduanya untuk hari ini. Tanggal awal tidak boleh
+    setelah tanggal akhir atau di masa depan; akhir dibatasi waktu request.
+    Input tidak valid menghasilkan `400 VALIDATION_ERROR`. Hasil daftar dan
+    ekspor hanya sebanding jika filter, cutoff, dan data sama.
+
+    Kesalahan sebelum header dikirim berbentuk JSON. Status `200` menandai
+    awal transfer CSV, bukan bahwa seluruh file sudah diterima.
+    """
+    return DetectionExportResponse(
+        request,
+        query,
+        payload,
+        as_of=time.now_utc(),
+    )

@@ -109,6 +109,7 @@ parameter yang tersedia.
 | C6, C6b             | `GET /cameras/event-counts`, `GET /cameras/event-counts/stream`         | `admin`, `viewer`                                                           |
 | O1–O3, V1–V3, P1–P3 | `GET` untuk okupansi, pelanggaran, dan prediksi                         | `admin`, `viewer`                                                           |
 | D1                  | `GET /detections`                                                       | `admin`, `viewer`                                                           |
+| D3                  | `GET /detections/export`                                                | `admin`, `viewer`                                                           |
 | M1                  | `GET /map`                                                              | `admin`, `viewer`                                                           |
 
 ### Peta Area (M1)
@@ -232,6 +233,38 @@ writer lain.
   URL yang dikembalikan bersifat publik dan tidak kedaluwarsa, bukan signed
   URL. Bearer hanya melindungi daftar D1, bukan objek S3. API tidak memeriksa
   keberadaan objek dan tidak mengubah akses bucket.
+
+### Ekspor riwayat deteksi (D3)
+
+- `GET /api/v1/detections/export` menerima filter dan sort D1 tanpa
+  `page` atau `per_page`. Tanpa tanggal, ekspor memakai hari ini WIB;
+  rentang eksplisit tetap maksimal 90 tanggal inklusif.
+- Unduhan `history-deteksi_<start>_<end>.csv` berisi seluruh hasil filter
+  dalam UTF-8 dengan BOM. Hasil kosong tetap memuat header. Sel nama zona
+  atau kamera yang berisiko terbaca sebagai formula diberi awalan `Teks: `.
+  URL snapshot tetap publik seperti D1, dan sel kosong jika snapshot tidak ada.
+- Kirim bearer via header. Aplikasi browser lintas origin yang diizinkan
+  dapat membaca `Content-Disposition` untuk nama file. Untuk file besar,
+  klien yang ingin tetap hemat memori harus membaca dan menyimpan body
+  per potongan; `response.blob()` membaca seluruh body sebelum hasil tersedia.
+- Bearer, format parameter, dan rentang tanggal divalidasi sebelum slot
+  diambil. Parameter yang gagal validasi ini tetap mendapat `400` saat
+  slot penuh. Ekspor valid kedua dalam proses yang sama mendapat `503`;
+  keberadaan kamera atau zona baru diperiksa setelah slot tersedia.
+- Setelah slot diambil, anggaran persiapan dan transfer adalah 120 detik.
+  PostgreSQL membatasi tiap operasi SQL ekspor hingga 15 detik. Batas
+  tunggu driver untuk operasi pada koneksi yang sudah terbuka adalah 17
+  detik atau sisa anggaran, mana yang lebih pendek. Setiap pengiriman ke
+  klien dibatasi 5 detik.
+- Timeout saat persiapan menghasilkan `503` JSON sebelum attachment.
+  Koneksi baru dari pool, termasuk resolusi hostname, bisa tertahan di
+  luar batas tunggu I/O tersebut. Jika koneksi putus atau anggaran habis,
+  worker DB yang masih berjalan ditunggu dan cleanup punya anggaran I/O
+  driver 2 detik. Karena itu 120 detik bukan jaminan respons selesai atau
+  slot langsung bebas; ekspor lain bisa tetap mendapat `503` saat slot
+  tertahan. Koneksi yang mengalami timeout I/O dibuang.
+- Ulangi unduhan jika body tidak selesai: `200` saja bukan tanda sukses,
+  dan unduhan tidak bisa dilanjutkan dari posisi sebelumnya.
 
 ### Stream C6
 

@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from typing import Any, cast
 
 import psycopg
+from anyio import Semaphore
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.engine import Engine
@@ -174,6 +175,7 @@ async def _lifespan(_: FastAPI):
             "c6_stream": stream,
             "health_probe": health_probe,
             "detection_media_base_url": detection_media_base_url,
+            "detection_export_slot": Semaphore(1),
         }
     finally:
         health_cleanup = asyncio.create_task(health_probe.aclose())
@@ -194,6 +196,7 @@ class _App(FastAPI):
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
+            expose_headers=["Content-Disposition"],
         )
         self._request_logging = RequestLoggingMiddleware(cors, self.routes)
 
