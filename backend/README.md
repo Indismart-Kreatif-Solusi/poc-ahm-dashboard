@@ -9,7 +9,8 @@ Lingkungan acuan: Python 3.13, uv 0.11.13, PostgreSQL 16.
 ### Docker Compose
 
 Dari root repo, salin [`.env.example`](../.env.example) ke `.env`. Atur
-`POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, dan `JWT_SECRET`.
+`POSTGRES_USER`, `POSTGRES_PASSWORD`, dan `POSTGRES_DB`. Isi juga
+`JWT_SECRET` dan `DETECTION_MEDIA_BASE_URL` sebelum menjalankan Compose.
 Pastikan volume `ahm_dashboard_pgdata` baru atau sudah diverifikasi untuk
 konfigurasi ini; mengganti nama proyek Compose saja tidak mengisolasi volume.
 
@@ -32,29 +33,53 @@ dan `POSTGRES_PORT` sesuai server PostgreSQL yang sudah berjalan. Template
 host memakai `5433`; bila memakai database dari Compose root, gunakan port
 host yang dipublikasikan, bukan hostname `db`.
 
-Setelah konfigurasi diisi, jalankan ini **hanya untuk database baru**:
+Sebelum menjalankan `uvicorn`, isi `JWT_SECRET` dan
+`DETECTION_MEDIA_BASE_URL` di `backend/.env`. Lihat
+[Konfigurasi API dan seed](#konfigurasi-api-dan-seed) untuk format nilainya.
+
+Pasang dependensi dari `backend/`:
 
 ```bash
 uv sync --locked --python 3.13
+```
+
+Untuk database baru atau skema yang belum mutakhir, pastikan `.env` menunjuk
+ke database yang benar, lalu jalankan migrasi. Lewati langkah ini jika skema
+sudah di `head`.
+
+```bash
 uv run --locked --no-sync alembic upgrade head
+```
+
+Untuk mengisi data awal pada database baru, isi kredensial seed di `backend/.env`
+dan jalankan perintah berikut. Langkah ini opsional.
+
+```bash
 uv run --locked --no-sync python -m app.seed
+```
+
+Seed menambahkan lantai, zona, kamera, admin, dan viewer tanpa merotasi
+kredensial atau mengubah peran/status akun yang sudah ada.
+
+Setelah database siap, jalankan API dengan perintah yang sama untuk database
+baru maupun yang sudah ada:
+
+```bash
 uv run --locked --no-sync uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload --no-access-log --ws none
 ```
 
-Seed opsional: menambahkan lantai, zona, kamera, admin, dan viewer; tidak
-merotasi kredensial atau mengubah peran/status akun yang sudah ada.
-
 ### Konfigurasi API dan seed
 
-| Variabel                                                     | Ketentuan                                                                                                                            |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `JWT_SECRET`                                                 | Wajib untuk API; rahasia acak minimal 32 karakter, misalnya hasil `openssl rand -hex 32`.                                            |
-| `JWT_ALGORITHM`, `ACCESS_TOKEN_EXPIRE_SECONDS`               | `HS256` (default), `HS384`, atau `HS512`; umur access token berupa detik positif (default `3600`), dibatasi sisa umur sesi.          |
-| `FRONTEND_HOST`                                              | Origin yang diizinkan CORS, termasuk skema dan port. Default Compose `http://localhost:3000`; template host `http://localhost:5173`. |
-| `ADMIN_USERNAME`, `VIEWER_USERNAME`                          | Wajib untuk seed; maksimal 50 karakter setelah whitespace tepi dibuang, tanpa NUL, dan harus berbeda setelah pelipatan huruf ASCII.  |
-| `ADMIN_PASSWORD`, `VIEWER_PASSWORD`                          | Wajib untuk seed; tidak boleh kosong, hanya whitespace, lebih dari 200 karakter, atau berakhir dengan NUL.                           |
-| `PREDICTIONS_BAND_PCT`                                       | Pita tampilan P2, bukan interval statistik. Bilangan bulat `0..100`, default `8`.                                                    |
-| `VIOLATIONS_NIGHT_SHIFT_START`, `VIOLATIONS_NIGHT_SHIFT_END` | Dua jam WIB `HH:MM` yang berbeda, atau kosongkan keduanya untuk menonaktifkan penanda. Jadwal boleh melintasi tengah malam.          |
+| Variabel                                                     | Ketentuan                                                                                                                                                                  |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `JWT_SECRET`                                                 | Wajib untuk API; rahasia acak minimal 32 karakter, misalnya hasil `openssl rand -hex 32`.                                                                                  |
+| `JWT_ALGORITHM`, `ACCESS_TOKEN_EXPIRE_SECONDS`               | `HS256` (default), `HS384`, atau `HS512`; umur access token berupa detik positif (default `3600`), dibatasi sisa umur sesi.                                                |
+| `FRONTEND_HOST`                                              | Origin yang diizinkan CORS, termasuk skema dan port. Default Compose `http://localhost:3000`; template host `http://localhost:5173`.                                       |
+| `ADMIN_USERNAME`, `VIEWER_USERNAME`                          | Wajib untuk seed; maksimal 50 karakter setelah whitespace tepi dibuang, tanpa NUL, dan harus berbeda setelah pelipatan huruf ASCII.                                        |
+| `ADMIN_PASSWORD`, `VIEWER_PASSWORD`                          | Wajib untuk seed; tidak boleh kosong, hanya whitespace, lebih dari 200 karakter, atau berakhir dengan NUL.                                                                 |
+| `DETECTION_MEDIA_BASE_URL`                                   | Wajib saat API startup. Prefix HTTPS publik snapshot dan thumbnail, maksimal 500 karakter, tanpa kredensial, query, atau fragmen. Tidak diperlukan oleh Alembic atau seed. |
+| `PREDICTIONS_BAND_PCT`                                       | Pita tampilan P2, bukan interval statistik. Bilangan bulat `0..100`, default `8`.                                                                                          |
+| `VIOLATIONS_NIGHT_SHIFT_START`, `VIOLATIONS_NIGHT_SHIFT_END` | Dua jam WIB `HH:MM` yang berbeda, atau kosongkan keduanya untuk menonaktifkan penanda. Jadwal boleh melintasi tengah malam.                                                |
 
 ## Pengujian
 

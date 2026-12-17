@@ -163,12 +163,17 @@ class _HealthProbe:
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
+    detection_media_base_url = settings.require_detection_media_base_url()
     # Created eagerly but started lazily: no LISTEN session or task runs until
     # the first stream subscribes.
     stream = CameraEventStream(engine)
     health_probe = _HealthProbe(engine)
     try:
-        yield {"c6_stream": stream, "health_probe": health_probe}
+        yield {
+            "c6_stream": stream,
+            "health_probe": health_probe,
+            "detection_media_base_url": detection_media_base_url,
+        }
     finally:
         health_cleanup = asyncio.create_task(health_probe.aclose())
         try:
