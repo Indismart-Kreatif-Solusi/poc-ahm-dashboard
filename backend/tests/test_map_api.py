@@ -115,6 +115,77 @@ def test_geometry_is_scoped_independently_per_object(
     ]
 
 
+def test_camera_relocation_preserves_only_same_floor_marker(
+    session,
+    floor,
+    zone_factory,
+    camera_factory,
+    detection_factory,
+    admin_client,
+    viewer_client,
+):
+    floor.image_url, floor.image_width, floor.image_height = (
+        "https://example.invalid/1",
+        300,
+        200,
+    )
+    other = _floor("Other")
+    session.add(other)
+    session.commit()
+    origin = zone_factory()
+    same_floor = zone_factory()
+    other_floor = zone_factory(floor_id=other.id)
+    camera = camera_factory(
+        origin, position_x=0, position_y=0.75, is_online=True, last_seen_at=NOW
+    )
+    camera_id, code = camera.id, camera.code
+    detection = detection_factory(origin, camera)
+
+    def move(zone):
+        response = admin_client.put(
+            f"/api/v1/cameras/{camera.id}",
+            json={
+                "name": camera.name,
+                "stream_url": camera.stream_url,
+                "zone_id": zone.id,
+            },
+        )
+        assert response.status_code == 200
+        data = response.json()["data"]
+        assert (data["id"], data["code"], data["zone"]["id"], data["status"]) == (
+            camera_id,
+            code,
+            zone.id,
+            "online",
+        )
+
+    def markers(floor_id):
+        response = viewer_client.get(MAP, params={"floor": floor_id})
+        assert response.status_code == 200
+        return response.json()["data"]["cameras"]
+
+    move(same_floor)
+    assert markers(floor.id) == [
+        {
+            "id": camera_id,
+            "code": code,
+            "zone_id": same_floor.id,
+            "status": "online",
+            "position": {"x": 0, "y": 0.75},
+        }
+    ]
+    move(other_floor)
+    session.refresh(camera)
+    assert (camera.position_x, camera.position_y) == (None, None)
+    assert camera.last_seen_at == NOW
+    assert markers(floor.id) == markers(other.id) == []
+    session.refresh(detection)
+    assert (detection.zone_id, detection.camera_id) == (origin.id, camera.id)
+
+    move(origin)
+    assert markers(floor.id) == []
+
+
 def test_live_counts_and_boundaries_match_o2(
     session,
     floor,

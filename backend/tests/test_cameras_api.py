@@ -5,6 +5,7 @@ from c6_helpers import committed_auth, master_rows, set_camera_online
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.models import Floor
 from app.services import master
 
 CAMERA_PAYLOAD = {
@@ -314,6 +315,7 @@ def test_create_camera_unknown_zone_returns_400(admin_client):
     assert error["details"] == [{"field": "zone_id", "message": "Zona tidak ditemukan"}]
 
 
+@pytest.mark.parametrize("method", ["POST", "PUT"])
 @pytest.mark.parametrize(
     ("payload", "field"),
     [
@@ -327,8 +329,14 @@ def test_create_camera_unknown_zone_returns_400(admin_client):
         ),
     ],
 )
-def test_create_camera_validation_errors(admin_client, payload, field):
-    response = admin_client.post("/api/v1/cameras", json=payload)
+def test_camera_write_validation_errors(
+    admin_client, zone_factory, camera_factory, method, payload, field
+):
+    path = "/api/v1/cameras"
+    if method == "PUT":
+        camera = camera_factory(zone_factory())
+        path += f"/{camera.id}"
+    response = admin_client.request(method, path, json=payload)
 
     assert response.status_code == 400
     error = response.json()["error"]
@@ -337,7 +345,7 @@ def test_create_camera_validation_errors(admin_client, payload, field):
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT"])
-@pytest.mark.parametrize("value", ["false", 1], ids=["string-false", "integer-one"])
+@pytest.mark.parametrize("value", [None, "false", 1], ids=["null", "string-false", "integer-one"])
 def test_camera_write_rejects_non_boolean_is_active(
     admin_client, zone_factory, camera_factory, session, method, value
 ):
@@ -364,30 +372,33 @@ def test_camera_write_rejects_non_boolean_is_active(
     assert after.json() == before.json()
 
 
-@pytest.mark.parametrize(("method", "status_code"), [("POST", 201), ("PUT", 200)])
 @pytest.mark.parametrize(
-    ("active_field", "expected"),
+    ("method", "initial", "active_field", "expected"),
     [
-        pytest.param({"is_active": True}, True, id="true"),
-        pytest.param({"is_active": False}, False, id="false"),
-        pytest.param({}, True, id="omitted"),
+        pytest.param("POST", None, {"is_active": True}, True, id="create-true"),
+        pytest.param("POST", None, {"is_active": False}, False, id="create-false"),
+        pytest.param("POST", None, {}, True, id="create-default"),
+        pytest.param("PUT", False, {"is_active": True}, True, id="update-true"),
+        pytest.param("PUT", True, {"is_active": False}, False, id="update-false"),
+        pytest.param("PUT", True, {}, True, id="keep-active"),
+        pytest.param("PUT", False, {}, False, id="keep-inactive"),
     ],
 )
-def test_camera_write_persists_boolean_or_default(
-    admin_client, zone_factory, camera_factory, session, method, status_code, active_field, expected
+def test_camera_write_persists_active_status(
+    admin_client, zone_factory, camera_factory, session, method, initial, active_field, expected
 ):
     zone = zone_factory()
     path = "/api/v1/cameras"
     original_id = None
     if method == "PUT":
-        original_id = camera_factory(zone, is_active=not expected).id
+        original_id = camera_factory(zone, is_active=initial).id
         path += f"/{original_id}"
 
     response = admin_client.request(
         method, path, json=CAMERA_PAYLOAD | {"zone_id": zone.id} | active_field
     )
 
-    assert response.status_code == status_code
+    assert response.status_code == (201 if method == "POST" else 200)
     data = response.json()["data"]
     assert data["is_active"] is expected
     if method == "PUT":
@@ -396,6 +407,18 @@ def test_camera_write_persists_boolean_or_default(
     listing = admin_client.get("/api/v1/cameras")
     assert listing.status_code == 200
     assert listing.json()["data"] == [data]
+
+
+def test_camera_update_openapi_describes_omittable_boolean_without_default():
+    spec = app.openapi()
+    update = spec["paths"]["/api/v1/cameras/{camera_id}"]["put"]
+    ref = update["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+    schema = spec["components"]["schemas"][ref.rsplit("/", 1)[-1]]
+
+    assert set(schema["required"]) == {"name", "stream_url", "zone_id"}
+    flag = schema["properties"]["is_active"]
+    assert flag["type"] == "boolean"
+    assert "default" not in flag
 
 
 @pytest.mark.parametrize("value", [True, False, "1", 1.5])
@@ -535,19 +558,36 @@ def test_update_camera_not_found(admin_client, camera_id):
     }
 
 
-def test_update_camera_unknown_zone(admin_client, zone_factory, camera_factory):
+@pytest.mark.parametrize("inactive_destination", [False, True], ids=["missing", "inactive"])
+def test_update_camera_rejects_invalid_move_without_mutating_camera(
+    admin_client, zone_factory, camera_factory, session, inactive_destination
+):
     zone = zone_factory()
-    camera = camera_factory(zone)
+    camera = camera_factory(zone, position_x=0, position_y=0.75, is_active=False)
+    destination_id = 2_147_483_647
+    if inactive_destination:
+        other = Floor(name="Lantai 2")
+        session.add(other)
+        session.flush()
+        destination_id = zone_factory(floor_id=other.id, is_active=False).id
 
     response = admin_client.put(
         f"/api/v1/cameras/{camera.id}",
-        json={"name": "Kamera", "stream_url": "rtsp://cam/1", "zone_id": 999999},
+        json=CAMERA_PAYLOAD | {"zone_id": destination_id, "is_active": True},
     )
 
     assert response.status_code == 400
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
     assert response.json()["error"]["details"] == [
         {"field": "zone_id", "message": "Zona tidak ditemukan"}
     ]
+    session.refresh(camera)
+    assert (camera.zone_id, camera.position_x, camera.position_y, camera.is_active) == (
+        zone.id,
+        0,
+        0.75,
+        False,
+    )
 
 
 def test_update_camera_rejects_duplicate_name(admin_client, zone_factory, camera_factory):

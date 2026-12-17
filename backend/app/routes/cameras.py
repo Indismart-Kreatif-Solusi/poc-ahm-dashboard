@@ -10,6 +10,7 @@ from app.schemas.cameras import (
     ZONE_ID_MAX,
     ZONE_ID_MIN,
     CameraEventStreamQuery,
+    CameraUpdate,
     CameraWrite,
 )
 from app.schemas.common import IsoDate
@@ -98,10 +99,14 @@ def camera_event_counts_stream(
 @router.put("/{camera_id}")
 def update_camera(
     camera_id: Annotated[int, Path(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)],
-    body: CameraWrite,
+    body: CameraUpdate,
     session: DbSession,
     _: AdminUser,
 ) -> dict:
+    """Simpan perubahan kamera. `is_active` yang tidak dikirim dipertahankan.
+
+    Pindah ke lantai lain menghapus posisi marker sampai dikalibrasi ulang.
+    """
     data = master.update_camera(
         session,
         camera_id,

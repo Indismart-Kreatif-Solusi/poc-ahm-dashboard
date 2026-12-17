@@ -14,7 +14,7 @@ from app.core.errors import AppError
 from app.models import Camera, Floor, Zone
 from app.routes import cameras as camera_routes
 from app.routes import zones as zone_routes
-from app.schemas.cameras import CameraWrite
+from app.schemas.cameras import CameraUpdate, CameraWrite
 from app.schemas.zones import ZoneWrite
 from app.services import master
 
@@ -212,7 +212,7 @@ def test_master_routes_serialize_overlapping_writes(
                         capacity=1 if original else 2,
                     )
                     return zone_routes.update_zone(zone_id, body, session, NO_USER)
-                body = CameraWrite(
+                body = CameraUpdate(
                     name=name, stream_url="rtsp://cam" if original else "http://new",
                     zone_id=zone_id, is_active=original,
                 )
@@ -307,7 +307,7 @@ def test_camera_create_does_not_deadlock_with_put_name_conflict(engine, committe
 
             event.listen(connection, "after_cursor_execute", pause_after_zone_lock)
             return camera_routes.update_camera(
-                camera_id, CameraWrite(name=name, stream_url="rtsp://cam", zone_id=zone_id),
+                camera_id, CameraUpdate(name=name, stream_url="rtsp://cam", zone_id=zone_id),
                 session, NO_USER,
             )
 
