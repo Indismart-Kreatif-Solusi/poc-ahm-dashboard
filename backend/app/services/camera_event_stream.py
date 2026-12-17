@@ -29,6 +29,7 @@ from app.core.envelope import ok
 from app.core.errors import AppError
 from app.core.time import now_utc, wib_day, wib_day_bounds
 from app.models import Detection
+from app.services import master
 from app.services.camera_events import camera_event_counts
 
 logger = logging.getLogger(__name__)
@@ -85,6 +86,11 @@ class Snapshot:
     frame: bytes
 
 
+@dataclass(frozen=True, slots=True)
+class _InvalidZone:
+    message: str
+
+
 class Subscription:
     """A single stream consumer with a latest-only pending slot."""
 
@@ -92,6 +98,7 @@ class Subscription:
         self.zone_id = zone_id
         self.user_id = user_id
         self.snapshots: asyncio.Queue[Snapshot] = asyncio.Queue(maxsize=1)
+        self.zone_not_found: str | None = None
         self.closed = asyncio.Event()
 
 
@@ -258,20 +265,47 @@ class CameraEventStream:
 
     def _release(self, subscription: Subscription) -> None:
         self._release_capacity(subscription.user_id)
-        subscribers = self._filters.get(subscription.zone_id)
-        if subscribers is not None:
-            subscribers.discard(subscription)
-            if subscribers:
-                return
-        self._dirty.discard(subscription.zone_id)
-        self._retry_keys.discard(subscription.zone_id)
-        self._key_failures.pop(subscription.zone_id, None)
-        self._refresh_windows.pop(subscription.zone_id, None)
-        if subscribers is not None:
-            self._filters.pop(subscription.zone_id, None)
-        if not self._filters:
-            self._reset_idle_failure_episode()
-        self._wake.set()
+        zone_id = subscription.zone_id
+        subscribers = self._filters.get(zone_id)
+        if subscribers is None or subscription not in subscribers:
+            # A terminally invalidated group was detached. Its exit still owns
+            # capacity, but must not touch a new group using the same zone id.
+            return
+        subscribers.remove(subscription)
+        if not subscribers:
+            self._remove_filter(zone_id)
+            if not self._filters:
+                self._reset_idle_failure_episode()
+            self._wake.set()
+
+    def _remove_filter(self, zone_id: int | None) -> None:
+        del self._filters[zone_id]
+        self._dirty.discard(zone_id)
+        self._retry_keys.discard(zone_id)
+        self._key_failures.pop(zone_id, None)
+        self._refresh_windows.pop(zone_id, None)
+        if not self._dirty:
+            self._coalesce_from = None
+
+    def _invalidate_filter(
+        self, zone_id: int | None, audience: set[Subscription], message: str
+    ) -> None:
+        group = self._filters[zone_id]
+        self._remove_filter(zone_id)
+        for subscription in audience:
+            if subscription not in group:
+                continue
+            group.remove(subscription)
+            if not subscription.closed.is_set():
+                subscription.zone_not_found = message
+                if not subscription.snapshots.empty():
+                    subscription.snapshots.get_nowait()
+                subscription.closed.set()
+        if group:
+            # Admissions during the read need a fresh snapshot; the zone may
+            # have reactivated by the time their first query runs.
+            self._filters[zone_id] = group.copy()
+            self._mark_dirty({zone_id}, immediate=True)
 
     async def _ensure_ready(self) -> None:
         if self._closed or self._failed:
@@ -457,15 +491,23 @@ class CameraEventStream:
         # Only the original live group can inherit this pass's deadline or failure.
         success = []
         failed = []
+        invalid = []
         for key, result in zip(filter_groups, results):
             if self._filters.get(key) is not filter_groups[key]:
                 continue
-            if isinstance(result, BaseException):
+            if isinstance(result, _InvalidZone):
+                invalid.append((key, result))
+            elif isinstance(result, BaseException):
                 failed.append(key)
             else:
                 success.append((key, result))
-        if not success and not failed:
+        if not success and not failed and not invalid:
             return
+
+        if generation == self._generation:
+            # An invalid filter is terminal even if the WIB day rolls over.
+            for key, result in invalid:
+                self._invalidate_filter(key, subscribers_by_key[key], result.message)
 
         wall_now = self._now()
         if generation != self._generation or wall_now < as_of or wib_day(wall_now) != day:
@@ -556,12 +598,22 @@ class CameraEventStream:
 
     def _read_rows(
         self, zone_id: int | None, as_of: datetime
-    ) -> tuple[list[dict], datetime | None]:
+    ) -> tuple[list[dict], datetime | None] | _InvalidZone:
         with self._read_gate.slot(self._query_timeout_s + 0.5):
             if self._closed:
                 return [], None
             with Session(self._engine) as session:
+                session.connection(
+                    execution_options={"isolation_level": "REPEATABLE READ"}
+                )
                 self._apply_timeout(session)
+                if zone_id is not None:
+                    try:
+                        master.ensure_zone(session, zone_id)
+                    except AppError as exc:
+                        if exc.status_code != 404 or exc.code != "NOT_FOUND":
+                            raise
+                        return _InvalidZone(exc.message)
                 rows = camera_event_counts(
                     session,
                     period="today",

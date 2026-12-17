@@ -1,6 +1,13 @@
 from datetime import UTC, datetime
 
 import pytest
+from c6_helpers import committed_auth, master_rows
+from fastapi.testclient import TestClient
+from sqlmodel import Session
+
+from app.database import get_session
+from app.main import app
+from app.services import camera_events
 
 PATH = "/api/v1/cameras/event-counts"
 DAY = {"period": "custom", "start_date": "2026-01-01", "end_date": "2026-01-01"}
@@ -215,3 +222,33 @@ def test_event_counts_unknown_zone_is_404(viewer_client):
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_event_counts_validates_filter_and_reads_counts_in_one_snapshot(engine, monkeypatch):
+    def read_session():
+        with Session(engine) as session:
+            yield session
+
+    monkeypatch.setitem(app.dependency_overrides, get_session, read_session)
+    count = camera_events.camera_event_counts
+    with master_rows(engine) as master, committed_auth(engine) as auth, TestClient(app) as client:
+        params = {**DAY, "zone_id": master.zone_id}
+        initial = client.get(PATH, params=params, headers=auth.headers)
+        assert initial.status_code == 200
+
+        def deactivate_after_validation(session, **kwargs):
+            with engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "UPDATE zones SET name = 'C6 concurrent edit', is_active = false WHERE id = %s",
+                    (master.zone_id,),
+                )
+            return count(session, **kwargs)
+
+        monkeypatch.setattr(camera_events, "camera_event_counts", deactivate_after_validation)
+        concurrent = client.get(PATH, params=params, headers=auth.headers)
+        assert concurrent.status_code == 200
+        assert concurrent.json() == initial.json()
+
+        after = client.get(PATH, params=params, headers=auth.headers)
+        assert after.status_code == 404
+        assert after.json()["error"]["code"] == "NOT_FOUND"

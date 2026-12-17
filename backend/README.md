@@ -122,6 +122,19 @@ writer lain.
   yang bisa dipulihkan. Hentikan semua penulisan kamera, termasuk dari
   instance lama dan writer status, dan tunggu transaksi yang masih aktif
   selesai. Tahan rilis bila jeda itu tidak dapat dipastikan.
+- Jika `mapseed0001` sudah terpasang, jangan ulangi kalibrasi.
+  `c6zone0001` hanya mengubah trigger C6.
+- Untuk setiap upgrade yang memasang `c6zone0001`, kegagalan pada batas
+  tunggu lock 5 detik menghentikan startup sebelum Uvicorn. Compose dapat
+  mencoba ulang otomatis (`restart: unless-stopped`), dan probe deploy
+  yang gagal tidak melakukan rollback. Pemilik rilis harus menahan
+  promosi dan menghentikan container backend yang gagal untuk menahan
+  percobaan ulang, lalu memeriksa log, sumber lock, dan revisi aktual.
+  Jangan nyalakan kembali writer yang dijeda saat menyelidiki kegagalan.
+- Setelah upgrade, verifikasi revisi, `/health`, M1, dan C6 REST sebelum
+  mengaktifkan kembali writer. Verifikasi terputusnya C6b berfilter pada
+  fixture terisolasi, bukan dengan mengubah zona nyata. `/docs` yang dapat
+  dibuka bukan bukti versi skema, penghentian writer, atau fungsi trigger.
 
 ### Sesi dan batas permintaan
 
@@ -187,6 +200,10 @@ writer lain.
 - Commit terkait, deteksi yang mulai masuk rentang hitung, dan pergantian
   hari WIB memicu hitung ulang. [Writer deteksi](scripts/grant_detection_writer.sql)
   cukup insert dan commit; trigger menangani `NOTIFY`.
+- Zona filter yang hilang atau nonaktif mengembalikan `404` sebelum `200`.
+  Jika perubahan terdeteksi setelah stream dibuka, hanya koneksi dengan
+  filter itu yang ditutup. Permintaan ulang dengan zona yang masih tidak
+  valid mendapat `404`; pilih zona lain atau hilangkan filter.
 - Sebelum `200`, kegagalan berupa JSON; `429` untuk batas 4 stream per
   pengguna per proses dan `503` bila kapasitas proses (32 stream), listener,
   atau snapshot pertama tidak tersedia. Setelah `200`, keepalive dan cek sesi
