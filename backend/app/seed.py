@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from sqlmodel import col
 
 from app.config import settings
+from app.core.geometry import drawable_polygon
 from app.core.security import hash_password
 from app.core.username import username_key, username_key_sql
 from app.database import engine
@@ -46,11 +47,17 @@ class CameraSeed(TypedDict):
 
 FLOOR: FloorSeed = {
     "name": "Basement P1",
-    "image_url": "https://cdn.ahm.local/maps/basement-p1.png",
+    "image_url": "https://i.ibb.co.com/4nkKCDbK/floorplan-parking-lot.png",
     "image_width": 1201,
     "image_height": 1101,
     "sort_order": 0,
 }
+
+
+def _p1_box(left: int, top: int, right: int, bottom: int) -> list[list[float]]:
+    return [[x / FLOOR["image_width"], y / FLOOR["image_height"]]
+            for x, y in ((left, top), (right, top), (right, bottom), (left, bottom))]
+
 
 # `shape` = array titik [x, y] relatif 0-1 terhadap gambar denah.
 # Frontend memakai {type: "polygon", points: [...]}; backend menyimpan points saja.
@@ -60,35 +67,35 @@ ZONES: list[ZoneSeed] = [
         "type": "parking",
         "capacity": 500,
         "sort_order": 0,
-        "shape": [[0.254, 0.415], [0.793, 0.415], [0.793, 0.588], [0.254, 0.588]],
+        "shape": _p1_box(330, 380, 890, 680),
     },
     {
         "name": "Ramp Masuk",
         "type": "entry_access",
         "capacity": 150,
         "sort_order": 1,
-        "shape": [[0.13, 0.219], [0.25, 0.219], [0.25, 0.289], [0.13, 0.289]],
+        "shape": _p1_box(120, 290, 310, 470),
     },
     {
         "name": "Blok Utara",
         "type": "parking",
         "capacity": 450,
         "sort_order": 2,
-        "shape": [[0.292, 0.138], [0.743, 0.138], [0.743, 0.242], [0.292, 0.242]],
+        "shape": _p1_box(300, 110, 900, 330),
     },
     {
         "name": "Blok Selatan",
         "type": "parking",
         "capacity": 550,
         "sort_order": 3,
-        "shape": [[0.18, 0.688], [0.874, 0.688], [0.874, 0.826], [0.18, 0.826]],
+        "shape": _p1_box(200, 700, 960, 910),
     },
     {
         "name": "Gerbang Keluar",
         "type": "exit_access",
         "capacity": 150,
         "sort_order": 4,
-        "shape": [[0.817, 0.819], [0.982, 0.819], [0.982, 0.879], [0.817, 0.879]],
+        "shape": _p1_box(330, 925, 890, 1055),
     },
 ]
 
@@ -101,8 +108,8 @@ CAMERAS: list[CameraSeed] = [
         "is_active": True,
         "is_online": True,
         "last_seen_at": datetime(2026, 11, 16, 9, 35, tzinfo=UTC),
-        "position_x": Decimal("0.13"),
-        "position_y": Decimal("0.255"),
+        "position_x": Decimal("0.1570"),
+        "position_y": Decimal("0.4455"),
     },
     {
         "code": "CAM-02",
@@ -112,8 +119,8 @@ CAMERAS: list[CameraSeed] = [
         "is_active": True,
         "is_online": True,
         "last_seen_at": datetime(2026, 11, 16, 9, 35, tzinfo=UTC),
-        "position_x": Decimal("0.42"),
-        "position_y": Decimal("0.575"),
+        "position_x": Decimal("0.3318"),
+        "position_y": Decimal("0.5908"),
     },
     {
         "code": "CAM-03",
@@ -123,8 +130,8 @@ CAMERAS: list[CameraSeed] = [
         "is_active": True,
         "is_online": True,
         "last_seen_at": datetime(2026, 11, 16, 9, 35, tzinfo=UTC),
-        "position_x": Decimal("0.68"),
-        "position_y": Decimal("0.575"),
+        "position_x": Decimal("0.6815"),
+        "position_y": Decimal("0.5908"),
     },
     {
         "code": "CAM-04",
@@ -134,8 +141,8 @@ CAMERAS: list[CameraSeed] = [
         "is_active": True,
         "is_online": True,
         "last_seen_at": datetime(2026, 11, 16, 9, 35, tzinfo=UTC),
-        "position_x": Decimal("0.47"),
-        "position_y": Decimal("0.19"),
+        "position_x": Decimal("0.4983"),
+        "position_y": Decimal("0.2820"),
     },
     {
         "code": "CAM-05",
@@ -145,8 +152,8 @@ CAMERAS: list[CameraSeed] = [
         "is_active": True,
         "is_online": False,
         "last_seen_at": datetime(2026, 11, 16, 7, 2, tzinfo=UTC),
-        "position_x": Decimal("0.47"),
-        "position_y": Decimal("0.757"),
+        "position_x": Decimal("0.4996"),
+        "position_y": Decimal("0.7906"),
     },
     {
         "code": "CAM-06",
@@ -156,24 +163,16 @@ CAMERAS: list[CameraSeed] = [
         "is_active": True,
         "is_online": True,
         "last_seen_at": datetime(2026, 11, 16, 9, 35, tzinfo=UTC),
-        "position_x": Decimal("0.9"),
-        "position_y": Decimal("0.849"),
+        "position_x": Decimal("0.4983"),
+        "position_y": Decimal("0.9269"),
     },
 ]
 
 
 def validate_polygon(shape: list[list[float]]) -> None:
     """Validasi bentuk di boundary tulis, bukan di CHECK constraint DB."""
-    if not isinstance(shape, list) or len(shape) < 3:
-        raise ValueError("shape zona minimal 3 titik")
-    for point in shape:
-        if not isinstance(point, list) or len(point) != 2:
-            raise ValueError("setiap titik shape harus [x, y]")
-        x, y = point
-        if not all(
-            isinstance(value, (int, float)) and 0 <= value <= 1 for value in (x, y)
-        ):
-            raise ValueError("koordinat shape harus 0..1")
+    if not drawable_polygon(shape):
+        raise ValueError("shape zona harus memiliki minimal 3 titik [x, y] dalam rentang 0..1 dan luas tak nol")
 
 
 ADMIN_FULL_NAME = "Administrator"

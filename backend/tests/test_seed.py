@@ -75,6 +75,26 @@ def test_seed_first_run_creates_floor_zones_cameras(session: Session) -> None:
     names = session.execute(select(col(Zone.name)).order_by(col(Zone.sort_order))).scalars().all()
     assert names == [z["name"] for z in seed.ZONES]
 
+    denah = session.scalars(select(Floor)).one()
+    assert (denah.image_url, denah.image_width, denah.image_height) == (
+        "https://i.ibb.co.com/4nkKCDbK/floorplan-parking-lot.png", 1201, 1101
+    )
+    boxes = [(330, 380, 890, 680), (120, 290, 310, 470), (300, 110, 900, 330),
+             (200, 700, 960, 910), (330, 925, 890, 1055)]
+    for zone, (l, t, r, b) in zip(
+        session.scalars(select(Zone).order_by(col(Zone.sort_order))), boxes, strict=True
+    ):
+        assert zone.shape is not None
+        for (x, y), expected in zip(zone.shape, [(l, t), (r, t), (r, b), (l, b)], strict=True):
+            assert (x * 1201, y * 1101) == pytest.approx(expected, abs=0.099)
+    centers = [(188.5, 490.5), (398.5, 650.5), (818.5, 650.5),
+               (598.5, 310.5), (600, 870.5), (598.5, 1020.5)]
+    for camera, center in zip(
+        session.scalars(select(Camera).order_by(col(Camera.code))), centers, strict=True
+    ):
+        assert camera.position_x is not None and camera.position_y is not None
+        assert (float(camera.position_x) * 1201, float(camera.position_y) * 1101) == pytest.approx(center, abs=0.099)
+
 
 def test_seed_is_idempotent(session: Session) -> None:
     assert seed.seed(session) == (1, 5, 6)
