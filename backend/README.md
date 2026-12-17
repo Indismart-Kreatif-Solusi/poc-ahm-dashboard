@@ -108,6 +108,7 @@ parameter yang tersedia.
 | Z2–Z4, C2–C4        | `POST /zones`, `POST /cameras`; `PUT` atau `DELETE` pada rute dengan ID | `admin`                                                                     |
 | C6, C6b             | `GET /cameras/event-counts`, `GET /cameras/event-counts/stream`         | `admin`, `viewer`                                                           |
 | O1–O3, V1–V3, P1–P3 | `GET` untuk okupansi, pelanggaran, dan prediksi                         | `admin`, `viewer`                                                           |
+| D1                  | `GET /detections`                                                       | `admin`, `viewer`                                                           |
 | M1                  | `GET /map`                                                              | `admin`, `viewer`                                                           |
 
 ### Peta Area (M1)
@@ -212,6 +213,25 @@ writer lain.
   contoh publik. Tanpa filter, hitung per kamera dan tampilkan zona saat ini.
   Dengan `zone_id`, gunakan zona yang tercatat pada deteksi; sertakan kamera
   yang kini di zona itu atau punya deteksi yang cocok di sana.
+
+### Riwayat deteksi (D1)
+
+- Tanpa tanggal, daftar memakai hari ini WIB hingga sebelum waktu request.
+  Untuk histori, kirim `start_date` dan `end_date` bersama (`YYYY-MM-DD`),
+  maksimal 90 tanggal inklusif. Zona mengikuti event, bukan zona kamera
+  saat ini; kamera dan zona nonaktif tetap dapat difilter.
+- `q` mencari potongan nama kamera secara literal (abaikan kapitalisasi),
+  ID numerik, atau kode `CE-<id>` / `SZ-<id>`. Gunakan `sort=detected_at`
+  untuk urutan terlama; default `-detected_at`. ID memecah seri waktu dalam
+  arah urutan yang sama.
+- `meta.total` menghitung semua baris yang memenuhi filter sebelum
+  pagination. `has_snapshot` memeriksa key snapshot asli, bukan thumbnail:
+  untuk hitungan seluruh pelanggaran hari ini, jangan kirim filter ini.
+  Halaman di luar hasil mengembalikan daftar kosong dengan total yang sama.
+- Key snapshot atau thumbnail yang tidak ada menghasilkan URL `null`.
+  URL yang dikembalikan bersifat publik dan tidak kedaluwarsa, bukan signed
+  URL. Bearer hanya melindungi daftar D1, bukan objek S3. API tidak memeriksa
+  keberadaan objek dan tidak mengubah akses bucket.
 
 ### Stream C6
 
