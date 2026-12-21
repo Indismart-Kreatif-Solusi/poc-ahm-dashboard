@@ -30,14 +30,3 @@ export type CameraPayload = {
   zone_id: number;
   is_active: boolean;
 };
-
-/** Protokol URL playback dari media server. */
-export type StreamProtocol = "hls" | "webrtc" | "mjpeg";
-
-/** C5 `GET /cameras/{id}/stream` — URL yang bisa diputar browser (RTSP dikonversi media server). */
-export type CameraStream = {
-  camera_id: number;
-  protocol: StreamProtocol;
-  playback_url: string;
-  expires_at: string;
-};
