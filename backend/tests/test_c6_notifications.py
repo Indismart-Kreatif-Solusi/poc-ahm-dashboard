@@ -39,7 +39,8 @@ EXPECTED_TRIGGERS = {
     "c6_cameras_insert_notify": (4, []),
     "c6_cameras_delete_notify": (8, []),
     "c6_cameras_update_notify": (16, ["is_active", "is_online", "name", "zone_id"]),
-    "c6_zones_update_notify": (16, ["name"]),
+    "c6_zones_update_notify": (16, ["is_active", "name"]),
+    "c6_zones_delete_notify": (8, []),
 }
 
 
@@ -54,8 +55,14 @@ def _mutate(engine, listen, sql, params=None) -> None:
         else:
             connection.exec_driver_sql(sql, params)
         connection.commit()
-    assert _is_signal(listen.wait(2)), f"expected one signal after: {sql}"
-    assert listen.wait(0.2) is None, f"expected exactly one signal for: {sql}"
+        assert _is_signal(listen.wait()), f"expected one signal after: {sql}"
+        connection.exec_driver_sql(
+            "SELECT pg_notify(%s, 'mutation-barrier')", (CHANNEL,)
+        )
+        connection.commit()
+    assert _is_signal(listen.wait(), "mutation-barrier"), (
+        f"expected exactly one signal for: {sql}"
+    )
 
 
 def test_triggers_are_statement_level_with_exact_columns(engine):
@@ -160,6 +167,61 @@ def test_master_changes_notify(engine):
                 "UPDATE zones SET name = 'Zona C6 Ganti' WHERE id = %(zone_id)s",
                 master.params,
             )
+            _mutate(
+                engine,
+                listen,
+                "UPDATE zones SET is_active = false WHERE id = %(zone_id)s",
+                master.params,
+            )
+            _mutate(engine, listen, "DELETE FROM zones WHERE id = %s", (master.zone_id,))
+
+
+def test_zone_invalidation_notifies_only_on_commit(engine):
+    with master_rows(engine) as master, listener(engine) as listen:
+        empty_zone = master.add_zone()
+        with committed(engine) as connection:
+            connection.exec_driver_sql(
+                "UPDATE zones SET is_active = false WHERE id = %s", (master.zone_id,)
+            )
+            connection.exec_driver_sql("DELETE FROM zones WHERE id = %s", (empty_zone,))
+            connection.rollback()
+            connection.exec_driver_sql(
+                "SELECT pg_notify(%s, 'after-rollback')", (CHANNEL,)
+            )
+            connection.commit()
+        # A later committed signal is a barrier: no invalidation can precede it.
+        assert _is_signal(listen.wait(), "after-rollback")
+
+
+def test_zone_invalidation_downgrade_restores_rename_only(engine):
+    with second_database(engine) as url:
+        alembic_process(url, "upgrade", "head")
+        alembic_process(url, "downgrade", "mapseed0001")
+        other = disposable_engine(url)
+        try:
+            with master_rows(other) as master, listener(other) as listen:
+                empty_zone = master.add_zone()
+                with committed(other) as connection:
+                    connection.exec_driver_sql(
+                        "UPDATE zones SET is_active = false WHERE id = %s",
+                        (master.zone_id,),
+                    )
+                    connection.exec_driver_sql(
+                        "DELETE FROM zones WHERE id = %s", (empty_zone,)
+                    )
+                    connection.exec_driver_sql(
+                        "SELECT pg_notify(%s, 'after-zone-writes')", (CHANNEL,)
+                    )
+                    connection.commit()
+                assert _is_signal(listen.wait(), "after-zone-writes")
+                _mutate(
+                    other,
+                    listen,
+                    "UPDATE zones SET name = 'Downgraded zone' WHERE id = %(zone_id)s",
+                    master.params,
+                )
+        finally:
+            other.dispose()
 
 
 def test_writer_cannot_read_or_mutate_other_data(engine):

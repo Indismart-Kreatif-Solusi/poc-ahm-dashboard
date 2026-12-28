@@ -51,7 +51,7 @@ def create_camera(
     return ok(data)
 
 
-@router.get("/event-counts")
+@router.get("/event-counts", dependencies=[Depends(use_repeatable_read)])
 def camera_event_counts(
     _: CurrentUser,
     session: DbSession,

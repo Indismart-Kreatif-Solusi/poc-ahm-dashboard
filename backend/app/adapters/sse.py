@@ -307,6 +307,8 @@ class CameraEventStreamResponse(StreamingResponse):
         if exp_remaining is not None and exp_remaining <= 0:
             raise _token_expired()
         if subscription.closed.is_set():
+            if subscription.zone_not_found is not None:
+                raise AppError(404, "NOT_FOUND", subscription.zone_not_found)
             raise AppError(503, "SERVICE_UNAVAILABLE", "Stream peristiwa terputus")
         return exp_remaining
 
