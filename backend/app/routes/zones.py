@@ -4,14 +4,22 @@ from fastapi import APIRouter, Path, Query, Response
 
 from app.core.envelope import ok
 from app.deps import AdminUser, CurrentUser, DbSession
-from app.schemas.cameras import ZONE_ID_MAX, ZONE_ID_MIN
-from app.schemas.zones import ZoneType, ZoneWrite
+from app.schemas.common import ID_MAX, ID_MIN
+from app.schemas.responses import ErrorResponse, SuccessResponse
+from app.schemas.zones import ZoneItem, ZoneListResponse, ZoneType, ZoneWrite
 from app.services import master
 
 router = APIRouter(prefix="/zones", tags=["zones"])
 
 
-@router.get("")
+@router.get(
+    "",
+    response_model=None,
+    responses={
+        200: {"model": ZoneListResponse, "description": "Zona aktif, jumlah dan kapasitas sesuai filter"},
+        401: {"model": ErrorResponse},
+    },
+)
 def list_zones(
     _: CurrentUser,
     session: DbSession,
@@ -27,7 +35,18 @@ def list_zones(
     )
 
 
-@router.post("", status_code=201)
+@router.post(
+    "",
+    status_code=201,
+    response_model=None,
+    responses={
+        201: {"model": SuccessResponse[ZoneItem]},
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse, "description": "Hanya admin yang boleh membuat zona"},
+        409: {"model": ErrorResponse, "description": "Nama zona sudah dipakai"},
+        500: {"model": ErrorResponse, "description": "Lantai aktif belum dikonfigurasi"},
+    },
+)
 def create_zone(body: ZoneWrite, session: DbSession, _: AdminUser) -> dict:
     data = master.create_zone(
         session, name=body.name, type_=body.type, capacity=body.capacity
@@ -35,9 +54,19 @@ def create_zone(body: ZoneWrite, session: DbSession, _: AdminUser) -> dict:
     return ok(data)
 
 
-@router.put("/{zone_id}")
+@router.put(
+    "/{zone_id}",
+    response_model=None,
+    responses={
+        200: {"model": SuccessResponse[ZoneItem]},
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse, "description": "Hanya admin yang boleh mengubah zona"},
+        404: {"model": ErrorResponse, "description": "Zona tidak ditemukan"},
+        409: {"model": ErrorResponse, "description": "Nama zona sudah dipakai"},
+    },
+)
 def update_zone(
-    zone_id: Annotated[int, Path(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)],
+    zone_id: Annotated[int, Path(ge=ID_MIN, le=ID_MAX)],
     body: ZoneWrite,
     session: DbSession,
     _: AdminUser,
@@ -48,9 +77,18 @@ def update_zone(
     return ok(data)
 
 
-@router.delete("/{zone_id}", status_code=204)
+@router.delete(
+    "/{zone_id}",
+    status_code=204,
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse, "description": "Hanya admin yang boleh menghapus zona"},
+        404: {"model": ErrorResponse, "description": "Zona tidak ditemukan"},
+        409: {"model": ErrorResponse, "description": "Zona masih dipakai kamera atau data terkait"},
+    },
+)
 def delete_zone(
-    zone_id: Annotated[int, Path(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)],
+    zone_id: Annotated[int, Path(ge=ID_MIN, le=ID_MAX)],
     session: DbSession,
     _: AdminUser,
 ) -> Response:
