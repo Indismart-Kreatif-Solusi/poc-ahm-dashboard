@@ -15,6 +15,7 @@ from app.services.periods import Granularity, Period, resolve_period
 ViolationPeriodName = Literal[
     "today", "yesterday", "last_7_days", "last_30_days", "this_month", "last_month", "custom"
 ]
+TimeseriesPeriodName = Literal[ViolationPeriodName, "last_24_full_hours"]
 GroupBy = Literal["type", "zone", "camera"]
 
 _TYPE_LABELS = {
@@ -24,11 +25,6 @@ _TYPE_LABELS = {
 _PREVIOUS_LABELS: dict[ViolationPeriodName, str] = {
     "today": "kemarin",
     "yesterday": "2 hari lalu",
-    "last_7_days": "7 hari sebelumnya",
-    "last_30_days": "30 hari sebelumnya",
-    "this_month": "bulan lalu",
-    "last_month": "2 bulan lalu",
-    "custom": "periode sebelumnya",
 }
 _IS_VIOLATION = col(Detection.kind) == "safe_zone_violation"
 _IS_ENTRY = and_(col(Detection.kind) == "people_flow", col(Detection.direction) == "IN")
@@ -38,6 +34,15 @@ _STRIDES: dict[Granularity, timedelta] = {
     "day": timedelta(days=1),
 }
 _DATE_BIN_ORIGIN = datetime.fromisoformat("2000-01-01T00:00:00+07:00")
+
+
+def _zone_name(session: Session, zone_id: int | None) -> str | None:
+    if zone_id is None:
+        return None
+    name = session.scalar(select(col(Zone.name)).where(col(Zone.id) == zone_id))
+    if name is None:
+        raise AppError(404, "NOT_FOUND", "Zona tidak ditemukan")
+    return name
 
 
 def _scope(
@@ -54,12 +59,7 @@ def _scope(
     window = resolve_period(
         period, start_date, end_date, granularity, as_of=now, clamp_end_to_as_of=True
     )
-    zone_name = None
-    if zone_id is not None:
-        zone_name = session.scalar(select(col(Zone.name)).where(col(Zone.id) == zone_id))
-        if zone_name is None:
-            raise AppError(404, "NOT_FOUND", "Zona tidak ditemukan")
-    return now, window, zone_name
+    return now, window, _zone_name(session, zone_id)
 
 
 def _window_filters(
@@ -175,7 +175,7 @@ def summary(
             for (key, label), count in zip(_TYPE_LABELS.items(), (restricted, safety), strict=True)
         ],
         "change_pct_vs_previous": round(100 * (total - previous) / previous, 1) if previous else None,
-        "previous_label": _PREVIOUS_LABELS[period],
+        "previous_label": _PREVIOUS_LABELS.get(period, "periode sebelumnya"),
         "top_zone": top_zone,
         "top_camera": top_camera,
         "rate_per_1000_entries": {
@@ -186,8 +186,17 @@ def summary(
     }
 
 
+def _floor_bucket(at: datetime, stride: timedelta) -> datetime:
+    return at - (at - _DATE_BIN_ORIGIN) % stride
+
+
 def _bucket_counts(
-    session: Session, window: Period, zone_id: int | None, stride: timedelta, include_entries: bool
+    session: Session,
+    start: datetime,
+    end: datetime,
+    zone_id: int | None,
+    stride: timedelta,
+    include_entries: bool,
 ) -> dict[datetime, tuple[int, int, int]]:
     bucket = func.date_bin(
         stride, col(Detection.detected_at), _DATE_BIN_ORIGIN, type_=DateTime(timezone=True)
@@ -200,7 +209,7 @@ def _bucket_counts(
             func.count().filter(_IS_VIOLATION, subtype == restricted_type),
             func.count().filter(_IS_VIOLATION, subtype == safety_type),
         )
-        .where(*_window_filters(window.start, window.end, zone_id))
+        .where(*_window_filters(start, end, zone_id))
         .group_by("bucket_start")
     )
     # Key by instant, not the database session's potentially repeated local hour.
@@ -221,7 +230,7 @@ def _bucket_counts(
 def timeseries(
     session: Session,
     *,
-    period: ViolationPeriodName,
+    period: TimeseriesPeriodName,
     start_date: date | None,
     end_date: date | None,
     zone_id: int | None,
@@ -229,34 +238,54 @@ def timeseries(
     include_entries: bool,
     as_of: datetime | None = None,
 ) -> dict:
-    now, window, _ = _scope(
-        session,
-        period=period,
-        start_date=start_date,
-        end_date=end_date,
-        zone_id=zone_id,
-        as_of=as_of,
-        granularity=granularity,
-    )
+    if period == "last_24_full_hours":
+        now = time.now_utc() if as_of is None else as_of
+        for field, invalid, reason in (
+            ("start_date", start_date is not None, "start_date tidak boleh digunakan"),
+            ("end_date", end_date is not None, "end_date tidak boleh digunakan"),
+            ("granularity", granularity not in (None, "hour"), "granularity harus hour"),
+        ):
+            if invalid:
+                message = f"{reason} untuk period={period}"
+                raise AppError(400, "VALIDATION_ERROR", message, [{"field": field, "message": message}])
+        _zone_name(session, zone_id)
+        granularity = "hour"
+        stride = _STRIDES[granularity]
+        end = _floor_bucket(now.astimezone(UTC), stride)
+        start = end - 24 * stride
+        cursor = start
+    else:
+        now, window, _ = _scope(
+            session,
+            period=period,
+            start_date=start_date,
+            end_date=end_date,
+            zone_id=zone_id,
+            as_of=as_of,
+            granularity=granularity,
+        )
+        start, end, granularity = window.start, window.end, window.granularity
+        stride = _STRIDES[granularity]
+        cursor = start
+        if start < end:
+            # Match the SQL grid even when the effective window starts inside a bucket.
+            try:
+                cursor = _floor_bucket(start, stride)
+            except OverflowError:
+                message = "start_date di luar rentang kalender"
+                raise AppError(
+                    400, "VALIDATION_ERROR", message, [{"field": "start_date", "message": message}]
+                ) from None
     series = []
     period_total = peak_count = 0
     peak = None
-    if window.start < window.end:
-        stride = _STRIDES[window.granularity]
-        # Match the SQL grid even when the effective window starts inside a bucket.
-        try:
-            start = window.start - (window.start - _DATE_BIN_ORIGIN) % stride
-        except OverflowError:
-            message = "start_date di luar rentang kalender"
-            raise AppError(
-                400, "VALIDATION_ERROR", message, [{"field": "start_date", "message": message}]
-            ) from None
-        counts = _bucket_counts(session, window, zone_id, stride, include_entries)
-        night_shift = settings.violations_night_shift if window.granularity != "day" else None
-        while start < window.end:
-            restricted, safety, entries = counts.get(start, (0, 0, 0))
+    if start < end:
+        counts = _bucket_counts(session, start, end, zone_id, stride, include_entries)
+        night_shift = settings.violations_night_shift if granularity != "day" else None
+        while cursor < end:
+            restricted, safety, entries = counts.get(cursor, (0, 0, 0))
             total = restricted + safety
-            bucket_at = time.to_wib(start)
+            bucket_at = time.to_wib(cursor)
             bucket_start = time.iso_rfc3339(bucket_at)
             shift = None
             if night_shift is not None:
@@ -282,19 +311,19 @@ def timeseries(
             if total > peak_count:
                 peak_count = total
                 peak = {"bucket_start": bucket_start, "count": total}
-            start += stride
+            cursor += stride
 
     rolling_start = now.astimezone(UTC) - timedelta(hours=24)
     last_24h_total = session.execute(
         select(func.count()).where(*_window_filters(rolling_start, now, zone_id), _IS_VIOLATION)
     ).scalar_one()
     ranked = (
-        _rank_zones(session, start=window.start, end=window.end, zone_id=zone_id, limit=3)
+        _rank_zones(session, start=start, end=end, zone_id=zone_id, limit=3)
         if period_total
         else []
     )
     return {
-        "granularity": window.granularity,
+        "granularity": granularity,
         "series": series,
         "summary": {
             "last_24h_total": last_24h_total,

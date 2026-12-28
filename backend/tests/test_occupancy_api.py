@@ -580,18 +580,20 @@ def test_period_flow_totals_agree_across_midnight(
 
 @pytest.mark.parametrize("frozen_now", [at(16, 35)], indirect=True)
 @pytest.mark.parametrize(("period", "days"), [("last_7_days", 7), ("last_30_days", 30)])
-def test_summary_rolling_entries_compare_to_same_wib_time(
+def test_summary_rolling_entries_compare_adjacent_half_open_windows(
     viewer_client, zone_factory, camera_factory, detection_factory, frozen_now, period, days
 ):
     zone = zone_factory()
     camera = camera_factory(zone)
+    previous_start = at(7, 25, days_ago=2 * days - 1)
+    start = at(0, days_ago=days - 1)
     for instant in (
-        at(0, days_ago=2 * days - 1),  # Start of the previous window.
-        at(10),
-        frozen_now,
-        at(16, 34, days_ago=days),
-        at(16, 35, days_ago=days),
-        at(16, 36, days_ago=days),
+        previous_start - timedelta(microseconds=1),  # Excluded.
+        previous_start,
+        start - timedelta(minutes=1),
+        start - timedelta(microseconds=1),
+        start,
+        frozen_now,  # Excluded.
     ):
         detection_factory(zone, camera, detected_at=instant, direction="IN")
 
@@ -600,7 +602,7 @@ def test_summary_rolling_entries_compare_to_same_wib_time(
     assert response.status_code == 200
     assert response.json()["data"]["entries"] == {
         "count": 1,
-        "change_pct_vs_previous": -50.0,
+        "change_pct_vs_previous": -66.7,
     }
 
 

@@ -19,6 +19,7 @@ DAY = date(2026, 3, 15)
 SUMMARY = "/api/v1/violations/summary"
 TIMESERIES = "/api/v1/violations/timeseries"
 BREAKDOWN = "/api/v1/violations/breakdown"
+FULL_HOURS = "last_24_full_hours"
 
 
 def at(hour: int, minute: int = 0, *, day: date = DAY) -> datetime:
@@ -157,14 +158,15 @@ def test_summary_without_denominators(
     assert data["change_pct_vs_previous"] == -100.0
     assert data["rate_per_1000_entries"] == {"value": 0.0, "violations": 0, "entries": 1}
 
+    violation_factory(zone, camera, at(8, day=date(2026, 1, 30)))
     violation_factory(zone, camera, at(8, day=date(2026, 2, 10)))
     frozen_now.value = at(16, day=date(2026, 3, 31))
     response = viewer_client.get(SUMMARY, params={"period": "this_month"})
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["total"] == 1
-    assert data["previous_label"] == "bulan lalu"
-    assert data["change_pct_vs_previous"] is None
+    assert data["previous_label"] == "periode sebelumnya"
+    assert data["change_pct_vs_previous"] == -50.0
 
 
 def test_summary_validation_and_auth(client, viewer_client, admin_client, frozen_now):
@@ -650,6 +652,117 @@ def test_timeseries_rolling_summary(
             "peak": {"bucket_start": f"2026-03-14T{peak_hour}:00:00+07:00", "count": 1},
             "top_zones": [{"id": zone.id, "name": zone.name, "count": 1}],
         }
+
+
+def test_timeseries_full_hours_and_rolling_summary_have_distinct_boundaries(
+    viewer_client, session, zone_factory, camera_factory, detection_factory, violation_factory,
+    frozen_now,
+):
+    yesterday = DAY - timedelta(days=1)
+    zone, current = zone_factory(), zone_factory()
+    camera = camera_factory(zone)
+    for detected_at, subtype in (
+        (at(16, day=yesterday) - timedelta(seconds=1), "restricted_zone"),
+        (at(16, day=yesterday), "restricted_zone"),
+        (at(16, 35, day=yesterday), "safety_line"),
+        (at(17, day=yesterday), "restricted_zone"),
+        (at(16) - timedelta(seconds=1), "restricted_zone"),
+        (at(16), "restricted_zone"),
+        (at(16, 15), "restricted_zone"),
+        (at(16, 35), "restricted_zone"),
+    ):
+        violation_factory(zone, camera, detected_at, subtype)
+    detection_factory(zone, camera, detected_at=at(2))
+    detection_factory(zone, camera, detected_at=at(2, 15), direction="OUT")
+    detection_factory(zone, camera, detected_at=at(16))
+    camera.zone_id = current.id
+    session.commit()
+    violation_factory(current, camera, at(3))
+
+    params = {"period": FULL_HOURS, "zone_id": zone.id}
+    response = viewer_client.get(TIMESERIES, params=params)
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert set(data) == {"granularity", "series", "summary"}
+    assert data["granularity"] == "hour"
+    series = data["series"]
+    assert [bucket["bucket_start"] for bucket in series] == [
+        *(f"2026-03-14T{hour:02d}:00:00+07:00" for hour in range(16, 24)),
+        *(f"2026-03-15T{hour:02d}:00:00+07:00" for hour in range(16)),
+    ]
+    assert [bucket["total"] for bucket in series] == [2, 1, *([0] * 21), 1]
+    assert series[0]["by_type"] == {"restricted_zone": 1, "safety_line": 1}
+    assert all("entries" not in bucket for bucket in series)
+    assert sum(bucket["total"] for bucket in series) == data["summary"]["period_total"] == 4
+    assert data["summary"] == {
+        "period_total": 4,
+        "last_24h_total": 5,
+        "peak": {"bucket_start": "2026-03-14T16:00:00+07:00", "count": 2},
+        "top_zones": [{"id": zone.id, "name": zone.name, "count": 4}],
+    }
+
+    response = viewer_client.get(
+        TIMESERIES, params={**params, "granularity": "hour", "include_entries": "true"}
+    )
+    assert response.status_code == 200
+    assert response.json()["data"] == {
+        **data,
+        "series": [
+            {**bucket, "entries": int(bucket["bucket_start"] == "2026-03-15T02:00:00+07:00")}
+            for bucket in series
+        ],
+    }
+    today = viewer_client.get(TIMESERIES, params={"zone_id": zone.id})
+    assert today.status_code == 200
+    assert today.json()["data"]["summary"]["period_total"] == 3
+
+
+@pytest.mark.parametrize("positive", [False, True], ids=["zero", "tie"])
+def test_timeseries_full_hours_peak_at_exact_hour(
+    viewer_client, zone_factory, camera_factory, violation_factory, frozen_now, positive,
+):
+    frozen_now.value = at(16)
+    zone = zone_factory()
+    camera = camera_factory(zone)
+    violation_factory(zone, camera, at(16))
+    if positive:
+        violation_factory(zone, camera, at(16, day=DAY - timedelta(days=1)))
+        violation_factory(zone, camera, at(15))
+
+    response = viewer_client.get(TIMESERIES, params={"period": FULL_HOURS})
+    assert response.status_code == 200
+    data = response.json()["data"]
+    series = data["series"]
+    assert len(series) == 24
+    assert series[0]["bucket_start"] == "2026-03-14T16:00:00+07:00"
+    assert series[-1]["bucket_start"] == "2026-03-15T15:00:00+07:00"
+    count = int(positive)
+    assert [bucket["total"] for bucket in series] == [count, *([0] * 22), count]
+    assert data["summary"] == {
+        "period_total": count * 2,
+        "last_24h_total": count * 2,
+        "peak": {"bucket_start": "2026-03-14T16:00:00+07:00", "count": 1} if positive else None,
+        "top_zones": [{"id": zone.id, "name": zone.name, "count": 2}] if positive else [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "params", "field"),
+    [
+        (TIMESERIES, {"start_date": "2026-03-14"}, "start_date"),
+        (TIMESERIES, {"end_date": "2026-03-15"}, "end_date"),
+        (TIMESERIES, {"granularity": "15m"}, "granularity"),
+        (TIMESERIES, {"granularity": "day"}, "granularity"),
+        (SUMMARY, {}, "period"),
+        (BREAKDOWN, {"group_by": "type"}, "period"),
+    ],
+)
+def test_timeseries_full_hours_parameter_validation(viewer_client, frozen_now, path, params, field):
+    response = viewer_client.get(path, params={**params, "period": FULL_HOURS})
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"][0]["field"] == field
 
 
 @pytest.mark.parametrize(

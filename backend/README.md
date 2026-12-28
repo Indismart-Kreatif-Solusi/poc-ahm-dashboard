@@ -204,10 +204,11 @@ tetapi tidak tersedia pada V1–V3.
 
 O3 dan V2 menerima `15m`, `hour`, atau `day`. Default `hour` untuk `today`,
 `yesterday`, dan `custom` hingga dua tanggal; lainnya `day`, kecuali O3
-`live` memakai `15m`. Perbandingan `today` memakai kemarin hingga jam yang
-sama. Periode 7/30 hari digeser 7/30 hari; bulan berjalan tidak memiliki
-pembanding jika bulan sebelumnya terlalu pendek. Tren `null` jika pembanding
-nol atau tidak tersedia.
+`live` memakai `15m`. Tren entri O1 dan tren pelanggaran V1 membandingkan
+rentang yang dipilih dengan rentang sama panjang tepat sebelum awalnya.
+Untuk periode berjalan, hanya durasi hingga waktu request yang dibandingkan.
+Khusus `today`, pembandingnya adalah kemarin dari tengah malam WIB hingga jam
+yang sama. Tren `null` jika hitungan pembanding nol atau pembanding tidak tersedia.
 
 O1/O2 mempertahankan offset Jakarta dan pecahan detik pada cutoff dan
 puncak bila ada. O3, V2, dan P1–P3 memakai UTC jika offset historis Jakarta
@@ -238,12 +239,22 @@ mengandung detik, tanpa menggeser instan.
   filter atau zona pilihan dengan filter, bukan atribusi ulang kejadian.
 - **V2:** bucket kosong berisi nol, tetapi `series: []` bila window belum
   berjalan. `include_entries=true` menambah jumlah `IN`, bukan saldo.
-  `last_24h_total` mengabaikan pilihan periode, tetapi tetap memakai
-  `zone_id`. Puncak memilih bucket terawal jika seri dan `null` bila kosong;
-  `top_zones` menampilkan maksimal tiga. Grid bucket tetap UTC+07:00.
+  `last_24h_total` selalu bergulir hingga waktu request (eksklusif), terlepas
+  dari periode pilihan, tetapi tetap memakai `zone_id`. Puncak memilih bucket
+  terawal jika seri dan `null` bila tidak ada pelanggaran; `top_zones`
+  menampilkan maksimal tiga. Grid bucket tetap UTC+07:00.
   Jadwal shift menandai `shift_night` berdasarkan awal bucket `15m`/`hour`
   (`[mulai, selesai)`), termasuk bucket kosong dan historis. Selain itu
   `shift: null`, bukan penanda shift siang.
+  Mode internal `GET /api/v1/violations/timeseries?period=last_24_full_hours`
+  mengembalikan tepat 24 bucket jam utuh terakhir: dari awal jam WIB sehari
+  sebelumnya (inklusif) hingga awal jam request (eksklusif). Misalnya pada
+  16.35 WIB, grafik memuat kemarin 16.00 sampai hari ini 15.00; jam 16.00
+  hari ini belum masuk. `period_total`, `peak`, dan `top_zones` mengikuti
+  rentang grafik, bukan rentang bergulir `last_24h_total`.
+  Untuk mode ini, gunakan `granularity=hour` atau hilangkan parameter itu;
+  granularitas lain dan `start_date`/`end_date` ditolak (`400 VALIDATION_ERROR`).
+  Default `today` dan perilaku periode lain tetap sama.
 - **V3:** `group_by` wajib: `type`, `zone`, atau `camera`. Persentase memakai
   total yang difilter; grup zona/kamera tanpa pelanggaran tidak dikirim.
 
