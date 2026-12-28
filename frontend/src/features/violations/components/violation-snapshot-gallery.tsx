@@ -25,10 +25,10 @@ type ViolationSnapshotGalleryProps = {
  * Kartu "Snapshot Pelanggaran": grid thumbnail pelanggaran terbaru hari ini.
  *
  * Sumber D1 `GET /detections?type=safe_zone_violation&has_snapshot=true&per_page=12`.
- * Klik thumbnail membuka detail D2 lewat `SnapshotDialog`.
+ * Klik thumbnail membuka snapshot lewat `SnapshotDialog`.
  */
 export function ViolationSnapshotGallery({ zoneId }: ViolationSnapshotGalleryProps) {
-  const [openId, setOpenId] = useState<number | null>(null);
+  const [openItem, setOpenItem] = useState<Detection | null>(null);
   const today = todayWib();
 
   const { data, meta, isError, error, refetch } = useDetections({
@@ -79,14 +79,14 @@ export function ViolationSnapshotGallery({ zoneId }: ViolationSnapshotGalleryPro
           <ul className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 xl:grid-cols-4">
             {data.map((item) => (
               <li key={item.id} className="min-w-0">
-                <SnapshotThumb item={item} onOpen={() => setOpenId(item.id)} />
+                <SnapshotThumb item={item} onOpen={() => setOpenItem(item)} />
               </li>
             ))}
           </ul>
         )}
       </DashboardCard>
 
-      <SnapshotDialog detectionId={openId} onClose={() => setOpenId(null)} />
+      <SnapshotDialog detection={openItem} onClose={() => setOpenItem(null)} />
     </>
   );
 }

@@ -1,4 +1,4 @@
-import type { Camera, CameraPayload, CamerasMeta, CameraStream } from "@/features/cctv/types";
+import type { Camera, CameraPayload, CamerasMeta } from "@/features/cctv/types";
 import { ApiError, type ApiEnvelope, type ApiErrorDetail } from "@/lib/api";
 import type { MockResolver } from "@/lib/api/client";
 
@@ -6,7 +6,7 @@ import seedFile from "@/mocks/cameras.json";
 import { findMockZone } from "@/mocks/zones-mock";
 
 /**
- * Simulator endpoint kamera (C1 list, C2 tambah, C3 ubah, C5 stream) untuk mode mock.
+ * Simulator endpoint kamera (C1 list, C2 tambah, C3 ubah) untuk mode mock.
  *
  * Data awal dari `cameras.json`, disimpan di memori supaya tambah/edit kamera
  * langsung terlihat di grid & tabel. Validasi mengikuti aturan kontrak C2/C3.
@@ -20,18 +20,6 @@ const cameras: Camera[] = (seedFile as unknown as { data: Camera[] }).data.map((
 
 /** Kamera yang di data awal memang offline (tetap offline walau diaktifkan lagi). */
 const ALWAYS_OFFLINE = new Set(cameras.filter((c) => c.status === "offline").map((c) => c.id));
-
-/**
- * Stream HLS publik untuk uji coba pemutar video. Di backend asli, `playback_url`
- * berasal dari media server yang mengonversi RTSP kamera ke HLS.
- */
-const DEMO_HLS_STREAMS = [
-  "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
-  "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8",
-  "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8",
-];
-
-const STREAM_TTL_MS = 60 * 60 * 1000;
 
 function zoneRef(zoneId: number) {
   const zone = findMockZone(zoneId);
@@ -138,22 +126,4 @@ export function mockUpdateCamera(id: number, body: unknown): ApiEnvelope<Camera>
   });
 
   return { success: true, data: copy(camera) };
-}
-
-export function mockCameraStream(id: number): ApiEnvelope<CameraStream> {
-  const camera = cameras.find((item) => item.id === id);
-  if (!camera) throw new ApiError("Kamera tidak ditemukan", { code: "NOT_FOUND", status: 404 });
-  if (camera.status !== "online") {
-    throw new ApiError("Kamera sedang offline", { code: "CONFLICT", status: 409 });
-  }
-
-  return {
-    success: true,
-    data: {
-      camera_id: id,
-      protocol: "hls",
-      playback_url: DEMO_HLS_STREAMS[(id - 1) % DEMO_HLS_STREAMS.length],
-      expires_at: new Date(Date.now() + STREAM_TTL_MS).toISOString(),
-    },
-  };
 }

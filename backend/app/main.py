@@ -1,9 +1,10 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import psycopg
+from anyio import Semaphore
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.engine import Engine
@@ -12,6 +13,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ExceptionHandler, Receive, Scope, Send
+from typing_extensions import TypedDict
 
 from app.config import settings
 from app.core.errors import (
@@ -32,7 +34,16 @@ from app.core.middleware import (
 )
 from app.core.request_logging import RequestLoggingMiddleware, redact_exception_details
 from app.database import engine
-from app.routes import auth, cameras, occupancy, predictions, violations, zones
+from app.routes import (
+    area_map,
+    auth,
+    cameras,
+    detections,
+    occupancy,
+    predictions,
+    violations,
+    zones,
+)
 from app.services.camera_event_stream import CameraEventStream
 
 settings.validate_auth()
@@ -155,12 +166,18 @@ class _HealthProbe:
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
+    detection_media_base_url = settings.require_detection_media_base_url()
     # Created eagerly but started lazily: no LISTEN session or task runs until
     # the first stream subscribes.
     stream = CameraEventStream(engine)
     health_probe = _HealthProbe(engine)
     try:
-        yield {"c6_stream": stream, "health_probe": health_probe}
+        yield {
+            "c6_stream": stream,
+            "health_probe": health_probe,
+            "detection_media_base_url": detection_media_base_url,
+            "detection_export_slot": Semaphore(1),
+        }
     finally:
         health_cleanup = asyncio.create_task(health_probe.aclose())
         try:
@@ -180,6 +197,7 @@ class _App(FastAPI):
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
+            expose_headers=["Content-Disposition"],
         )
         self._request_logging = RequestLoggingMiddleware(cors, self.routes)
 
@@ -194,14 +212,25 @@ class _App(FastAPI):
         automatic_422 = {
             "description": "Validation Error",
             "content": {
-                "application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/HTTPValidationError"}
+                }
             },
         }
         component = "AppRequestValidationError"
         needs_validation_schema = False
         for path_item in paths.values():
             for method, operation in path_item.items():
-                if method not in {"get", "put", "post", "delete", "options", "head", "patch", "trace"}:
+                if method not in {
+                    "get",
+                    "put",
+                    "post",
+                    "delete",
+                    "options",
+                    "head",
+                    "patch",
+                    "trace",
+                }:
                     continue
                 responses = operation.get("responses")
                 if not responses or responses.get("422") != automatic_422:
@@ -212,7 +241,9 @@ class _App(FastAPI):
                 responses["400"] = {
                     "description": "Request validation failed",
                     "content": {
-                        "application/json": {"schema": {"$ref": f"#/components/schemas/{component}"}}
+                        "application/json": {
+                            "schema": {"$ref": f"#/components/schemas/{component}"}
+                        }
                     },
                 }
                 needs_validation_schema = True
@@ -269,8 +300,10 @@ app.add_middleware(BodyLimitMiddleware, max_bytes=MAX_BODY_BYTES)
 
 for router in (
     auth.router,
+    area_map.router,
     zones.router,
     cameras.router,
+    detections.router,
     occupancy.router,
     violations.router,
     predictions.router,
@@ -278,8 +311,34 @@ for router in (
     app.include_router(router, prefix="/api/v1")
 
 
-@app.get("/health")
+class HealthSuccess(TypedDict):
+    status: Literal["ok"]
+
+
+class HealthErrorDetail(TypedDict):
+    code: Literal["INTERNAL_ERROR"]
+    message: str
+
+
+class HealthError(TypedDict):
+    status: Literal["error"]
+    success: Literal[False]
+    error: HealthErrorDetail
+
+
+@app.get(
+    "/health",
+    response_model=None,
+    responses={
+        200: {"model": HealthSuccess, "description": "Probe koneksi database berhasil"},
+        503: {
+            "model": HealthError,
+            "description": "Koneksi database gagal atau slot probe tidak tersedia",
+        },
+    },
+)
 async def health(request: Request):
+    """Probe koneksi database, bukan jaminan kesiapan seluruh layanan."""
     probe: _HealthProbe = request.state.health_probe
     if (error_type := await probe.check()) is not None:
         request.state.request_error_type = error_type

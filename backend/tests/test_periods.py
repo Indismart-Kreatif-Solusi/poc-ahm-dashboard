@@ -110,52 +110,18 @@ def test_previous_yesterday_is_two_days_ago():
     )
 
 
-def test_previous_last_7_days():
-    start, end = period_bounds(
-        "last_7_days", None, None, as_of=AS_OF, clamp_end_to_as_of=True
-    )
-    assert previous_bounds("last_7_days", start=start, end=end) == (
-        wib(date(2026, 3, 2)),
-        wib(date(2026, 3, 8), 17, 35),
-    )
-
-
-def test_previous_last_30_days():
-    start, end = period_bounds(
-        "last_30_days", None, None, as_of=AS_OF, clamp_end_to_as_of=True
-    )
-    assert previous_bounds("last_30_days", start=start, end=end) == (
-        wib(date(2026, 1, 15)),
-        wib(date(2026, 2, 13), 17, 35),
-    )
-
-
 @pytest.mark.parametrize(
-    ("current", "previous_end"),
+    ("period", "as_of", "previous_start", "start"),
     [
-        (wib(date(2026, 3, 28), 17, 35), wib(date(2026, 2, 28), 17, 35)),
-        (wib(date(2026, 3, 29)), wib(date(2026, 3, 1))),
-        (wib(date(2026, 3, 29), 0, 1), None),
+        ("last_7_days", AS_OF, wib(date(2026, 3, 2), 6, 25), wib(date(2026, 3, 9))),
+        ("last_30_days", AS_OF, wib(date(2026, 1, 15), 6, 25), wib(date(2026, 2, 14))),
+        ("this_month", wib(date(2026, 3, 29), 0, 1), wib(date(2026, 1, 31), 23, 59), wib(date(2026, 3, 1))),
+        ("last_month", AS_OF, wib(date(2026, 1, 4)), wib(date(2026, 2, 1))),
     ],
 )
-def test_previous_this_month_requires_the_same_elapsed_time(current, previous_end):
-    resolved = resolve_period(
-        "this_month", None, None, None, as_of=current, clamp_end_to_as_of=True
-    )
-    assert resolved.previous_start == (
-        wib(date(2026, 2, 1)) if previous_end is not None else None
-    )
-    assert resolved.previous_end == previous_end
-
-
-def test_previous_last_month_is_the_month_before_it():
-    start, end = period_bounds(
-        "last_month", None, None, as_of=AS_OF, clamp_end_to_as_of=True
-    )
-    assert previous_bounds("last_month", start=start, end=end) == (
-        wib(date(2026, 1, 1)),
-        wib(date(2026, 2, 1)),
-    )
+def test_previous_period_is_adjacent_and_matches_elapsed_duration(period, as_of, previous_start, start):
+    window = resolve_period(period, None, None, None, as_of=as_of, clamp_end_to_as_of=True)
+    assert (window.previous_start, window.previous_end) == (previous_start, start)
 
 
 def test_previous_custom_has_the_same_length():

@@ -49,6 +49,19 @@ def get_current_user(
         raise
 
 
+async def require_verified_access_payload(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> dict:
+    # At this route boundary only AuthMiddleware can establish the claims.
+    payload = getattr(request.state, "access_payload", None)
+    if credentials is None or payload is None:
+        exc = AppError(401, "UNAUTHORIZED", "Bearer token wajib dikirim")
+        exc.headers = BEARER_CHALLENGE
+        raise exc
+    return payload
+
+
 def validate_access_payload(session: Session, payload: dict) -> User:
     try:
         user_id = int(payload["sub"])

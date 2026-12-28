@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useCameras } from "@/features/cctv/hooks/use-cameras";
 import type { Camera } from "@/features/cctv/types";
 import { useAreaFilter } from "@/features/dashboard/components/area-filter-provider";
+import type { Detection } from "@/features/detection-history/types";
 import { CameraFormDialog } from "@/features/live-view/components/camera-form-dialog";
 import { CameraGridCard } from "@/features/live-view/components/camera-grid-card";
 import { LatestViolationCard } from "@/features/live-view/components/latest-violation-card";
@@ -19,7 +20,7 @@ type DialogState<T> = { open: boolean; item: T | null };
 
 export function LiveViewContent() {
   const { areaId } = useAreaFilter();
-  const [snapshotId, setSnapshotId] = useState<number | null>(null);
+  const [snapshotItem, setSnapshotItem] = useState<Detection | null>(null);
   const [cameraDialog, setCameraDialog] = useState<DialogState<Camera>>({
     open: false,
     item: null,
@@ -45,10 +46,10 @@ export function LiveViewContent() {
           className="min-w-0 flex-1"
         />
         <div className="flex w-full shrink-0 flex-col gap-3 xl:w-[400px] 2xl:w-[480px]">
-          <LatestViolationCard zoneId={areaId} onOpenSnapshot={setSnapshotId} />
+          <LatestViolationCard zoneId={areaId} onOpenSnapshot={setSnapshotItem} />
           <RecentViolationsCard
             zoneId={areaId}
-            onOpenSnapshot={setSnapshotId}
+            onOpenSnapshot={setSnapshotItem}
             className="xl:flex-1"
           />
         </div>
@@ -84,7 +85,7 @@ export function LiveViewContent() {
         onOpenChange={(open) => setZoneDialog((state) => ({ ...state, open }))}
         zone={zoneDialog.item}
       />
-      <SnapshotDialog detectionId={snapshotId} onClose={() => setSnapshotId(null)} />
+      <SnapshotDialog detection={snapshotItem} onClose={() => setSnapshotItem(null)} />
     </>
   );
 }

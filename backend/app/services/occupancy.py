@@ -17,7 +17,7 @@ from app.models import Camera, Detection, Zone
 from app.services import master
 from app.services.master import camera_status
 from app.services.people_flow import load_bucket_flows
-from app.services.periods import Granularity, resolve_period
+from app.services.periods import Granularity, PeriodName, resolve_period
 
 WARNING_PCT = 85
 CRITICAL_PCT = 90
@@ -72,18 +72,34 @@ def _floor(value: datetime, day_start: datetime, step: timedelta | None) -> date
 
 
 def current_counts(
-    session: Session, *, as_of: datetime, zone_id: int | None = None
+    session: Session, *, as_of: datetime, zone_id: int | None = None, floor_id: int | None = None
 ) -> dict[int, int]:
     """Per-zone clamped net people flow since 00:00 WIB of ``as_of``."""
-    day_start = _scan_start(as_of)
+    return _clamped_balances(
+        session, start=_scan_start(as_of), end=as_of, zone_id=zone_id, floor_id=floor_id
+    )
+
+
+def _clamped_balances(
+    session: Session,
+    *,
+    start: datetime,
+    end: datetime,
+    zone_id: int | None = None,
+    floor_id: int | None = None,
+) -> dict[int, int]:
+    if end <= start:
+        return {}
     delta = func.sum(case((col(Detection.direction) == "IN", 1), else_=-1))
     active_zone_ids = select(col(Zone.id)).where(col(Zone.is_active).is_(True))
+    if floor_id is not None:
+        active_zone_ids = active_zone_ids.where(col(Zone.floor_id) == floor_id)
     stmt = (
         select(col(Detection.zone_id), delta)
         .where(
             col(Detection.kind) == "people_flow",
-            col(Detection.detected_at) >= day_start,
-            col(Detection.detected_at) < as_of,
+            col(Detection.detected_at) >= start,
+            col(Detection.detected_at) < end,
             col(Detection.zone_id).in_(active_zone_ids),
         )
         .group_by(col(Detection.zone_id))
@@ -150,33 +166,6 @@ def flow_counts(
         stmt = stmt.where(col(Detection.zone_id) == zone_id)
     entries, exits = session.execute(stmt).one()
     return entries, exits
-
-
-def _pre_states(
-    session: Session,
-    *,
-    scan_start: datetime,
-    end: datetime,
-    zone_id: int | None = None,
-) -> dict[int, int]:
-    """Clamped per-zone state just before ``end`` (i.e. at period ``start``)."""
-    if end <= scan_start:
-        return {}
-    active_zone_ids = select(col(Zone.id)).where(col(Zone.is_active).is_(True))
-    delta = func.sum(case((col(Detection.direction) == "IN", 1), else_=-1))
-    stmt = (
-        select(col(Detection.zone_id), delta)
-        .where(
-            col(Detection.kind) == "people_flow",
-            col(Detection.detected_at) >= scan_start,
-            col(Detection.detected_at) < end,
-            col(Detection.zone_id).in_(active_zone_ids),
-        )
-        .group_by(col(Detection.zone_id))
-    )
-    if zone_id is not None:
-        stmt = stmt.where(col(Detection.zone_id) == zone_id)
-    return {zone: max(value, 0) for zone, value in session.execute(stmt)}
 
 
 def _total_peak_sql(zone_id: int | None) -> str:
@@ -275,7 +264,7 @@ def _total_peak(
     if zone_id is not None:
         params["zone_id"] = zone_id
     row = session.execute(text(_total_peak_sql(zone_id)), params).first()
-    pre = _pre_states(session, scan_start=scan_start, end=start, zone_id=zone_id)
+    pre = _clamped_balances(session, start=scan_start, end=start, zone_id=zone_id)
     pre_total = sum(pre.values())
     if pre and (row is None or pre_total > row[0]):
         return {"count": pre_total, "at": to_wib(start).isoformat()}
@@ -309,7 +298,7 @@ def _zone_peaks(
         zone: {"count": count, "at": to_wib(detected_at).isoformat()}
         for zone, count, detected_at in rows
     }
-    pre = _pre_states(session, scan_start=scan_start, end=start, zone_id=zone_id)
+    pre = _clamped_balances(session, start=scan_start, end=start, zone_id=zone_id)
     return peaks, pre
 
 
@@ -356,8 +345,7 @@ def _load_zone_rows(
     start: datetime,
     end: datetime,
     zone_id: int | None,
-    with_peaks: bool,
-    with_cameras: bool = True,
+    with_details: bool,
     current: dict[int, int] | None = None,
 ) -> tuple[list[dict], dict]:
     zone_list = master.list_zones(session)
@@ -365,11 +353,11 @@ def _load_zone_rows(
         zone_list = [zone for zone in zone_list if zone.id == zone_id]
     if current is None:
         current = current_counts(session, as_of=as_of, zone_id=zone_id)
-    zone_ids = [zone.id for zone in zone_list if zone.id is not None]
-    cameras = _zone_cameras(session, zone_ids) if with_cameras else {}
+    cameras: dict[int, list[dict]] = {}
     peaks: dict[int, dict] = {}
     pre: dict[int, int] = {}
-    if with_peaks:
+    if with_details:
+        cameras = _zone_cameras(session, [zone.id for zone in zone_list if zone.id is not None])
         peaks, pre = _zone_peaks(session, start=start, end=end, zone_id=zone_id)
 
     rows = []
@@ -399,9 +387,10 @@ def _load_zone_rows(
 
     total_current = sum(row["current_count"] for row in rows)
     total_capacity = sum(row["capacity"] for row in rows)
-    shares = _shares([row["current_count"] for row in rows], total_current)
-    for row, share in zip(rows, shares, strict=True):
-        row["share_of_total_pct"] = share
+    if with_details:
+        shares = _shares([row["current_count"] for row in rows], total_current)
+        for row, share in zip(rows, shares, strict=True):
+            row["share_of_total_pct"] = share
 
     # A stable sort keeps master.list_zones' (sort_order, id) for exact ties.
     rows.sort(key=lambda row: Fraction(-row["current_count"], row["capacity"]))
@@ -416,7 +405,7 @@ def _load_zone_rows(
 def summary(
     session: Session,
     *,
-    period,
+    period: PeriodName,
     start_date: date | None,
     end_date: date | None,
     zone_id: int | None,
@@ -446,8 +435,7 @@ def summary(
         start=resolved.start,
         end=resolved.end,
         zone_id=zone_id,
-        with_peaks=False,
-        with_cameras=False,
+        with_details=False,
         current=current,
     )
 
@@ -524,7 +512,7 @@ def summary(
 def zones(
     session: Session,
     *,
-    period,
+    period: PeriodName,
     start_date: date | None,
     end_date: date | None,
     zone_id: int | None,
@@ -545,7 +533,7 @@ def zones(
         start=resolved.start,
         end=resolved.end,
         zone_id=zone_id,
-        with_peaks=True,
+        with_details=True,
     )
 
 
@@ -625,7 +613,7 @@ def _series(
 def timeseries(
     session: Session,
     *,
-    period,
+    period: PeriodName,
     start_date: date | None,
     end_date: date | None,
     zone_id: int | None,

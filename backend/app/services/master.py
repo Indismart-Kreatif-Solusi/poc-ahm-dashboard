@@ -275,7 +275,7 @@ def update_camera(
     name: str,
     stream_url: str,
     zone_id: int,
-    is_active: bool,
+    is_active: bool | None,
 ) -> dict:
     camera = session.execute(
         select(Camera)
@@ -304,10 +304,17 @@ def update_camera(
         )
     if name_taken(session, Camera, name, exclude_id=camera.id):
         raise AppError(409, "CONFLICT", "Nama kamera sudah dipakai")
+    if camera.zone_id != zone_id and camera.position_x is not None:
+        old_floor_id = session.execute(
+            select(col(Zone.floor_id)).where(col(Zone.id) == camera.zone_id)
+        ).scalar_one()
+        if old_floor_id != zone.floor_id:
+            camera.position_x = camera.position_y = None
     camera.name = name.strip()
     camera.stream_url = stream_url
     camera.zone_id = zone_id
-    camera.is_active = is_active
+    if is_active is not None:
+        camera.is_active = is_active
     session.flush()
     result = camera_detail(camera, zone)
     session.commit()

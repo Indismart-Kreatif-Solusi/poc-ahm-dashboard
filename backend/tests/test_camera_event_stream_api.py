@@ -4,7 +4,7 @@ import asyncio
 import gc
 import json
 import time
-from contextlib import asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from threading import Timer
 from typing import Never
@@ -136,6 +136,61 @@ def _data(messages: list[dict]) -> list[bytes]:
         for message in messages
         if message["type"] == "http.response.body" and b"data:" in message["body"]
     ]
+
+
+@asynccontextmanager
+async def _live_request(stream, auth, *, zone_id=None, path=STREAM, hold_eof=None):
+    messages: list[dict] = []
+    scope = {
+        **SCOPE,
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"" if zone_id is None else f"zone_id={zone_id}".encode(),
+        "headers": [(b"authorization", f"Bearer {auth.token}".encode())],
+        "state": {"c6_stream": stream},
+    }
+    request_sent = False
+
+    async def receive():
+        nonlocal request_sent
+        if not request_sent:
+            request_sent = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        return await _idle_receive()
+
+    async def send(message):
+        messages.append(message)
+        if (
+            hold_eof is not None
+            and message["type"] == "http.response.body"
+            and not message.get("more_body")
+        ):
+            await hold_eof.wait()
+
+    task = asyncio.create_task(app(scope, receive, send))
+    try:
+        yield task, messages
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+def _snapshot_data(messages: list[dict]) -> list[list[dict]]:
+    return [
+        event["data"]
+        for event in _events(b"".join(_data(messages)).decode().splitlines())
+    ]
+
+
+async def _assert_response(request, status, code):
+    task, messages = request
+    await asyncio.wait_for(task, 5)
+    assert [m["status"] for m in messages if m["type"] == "http.response.start"] == [
+        status
+    ]
+    body = json.loads(messages[-1]["body"])
+    assert body["success"] is False
+    assert body["error"]["code"] == code
 
 
 class _ManualSubscription:
@@ -384,6 +439,216 @@ def test_unknown_zone_stream_is_404(stream_client, engine):
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "NOT_FOUND"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "invalidate",
+    [
+        pytest.param("DELETE FROM zones WHERE id = %s", id="deleted-empty-zone"),
+        pytest.param(
+            "UPDATE zones SET is_active = false WHERE id = %s", id="deactivated-zone"
+        ),
+    ],
+)
+async def test_committed_zone_invalidation_ends_only_its_stream(
+    engine, monkeypatch, invalidate
+):
+    monkeypatch.setattr(stream_module, "MAX_STREAMS_PER_USER", 3)
+    clock = Clock(datetime(2026, 1, 1, 3, tzinfo=UTC))
+    _fast_adapter(monkeypatch, now=clock, keepalive_s=60, send_timeout_s=20)
+    with master_rows(engine) as master, committed_auth(engine) as auth:
+        empty_zone = master.add_zone()
+        stream = CameraEventStream(engine, now=clock)
+        hold_eof = asyncio.Event()
+        async with AsyncExitStack() as requests:
+            requests.push_async_callback(stream.aclose)
+            target_task, target = await requests.enter_async_context(
+                _live_request(stream, auth, zone_id=empty_zone, hold_eof=hold_eof)
+            )
+            _, unfiltered = await requests.enter_async_context(
+                _live_request(stream, auth)
+            )
+            _, other = await requests.enter_async_context(
+                _live_request(stream, auth, zone_id=master.zone_id)
+            )
+            await asyncio.gather(*(_wait_data(m, 1) for m in (target, unfiltered, other)))
+            assert target[0]["status"] == 200
+            assert _snapshot_data(target) == [[]]
+
+            # Prove a fresh snapshot still sees the zone while the write is pending.
+            with committed(engine) as connection:
+                connection.exec_driver_sql(invalidate, (empty_zone,))
+                stream.refresh(empty_zone)
+                await _wait_data(target, 2)
+                assert _snapshot_data(target) == [[], []]
+                connection.rollback()
+
+            _execute(engine, invalidate, (empty_zone,))
+            async with asyncio.timeout(5):
+                while target[-1].get("more_body") is not False:
+                    await asyncio.sleep(0.01)
+            assert target[-1]["body"] == b""
+            assert _snapshot_data(target) == [[], []]
+            starts = [m["status"] for m in target if m["type"] == "http.response.start"]
+            assert starts == [200]
+            for path in (PATH, STREAM):
+                async with _live_request(
+                    stream, auth, zone_id=empty_zone, path=path
+                ) as request:
+                    await _assert_response(request, 404, "NOT_FOUND")
+
+            # EOF is held at the transport, so its context must still own a slot.
+            async with _live_request(stream, auth) as request:
+                await _assert_response(request, 429, "TOO_MANY_REQUESTS")
+
+            if invalidate.startswith("UPDATE"):
+                # An active filter can reopen even while the old context is exiting.
+                _execute(
+                    engine,
+                    "UPDATE zones SET is_active = true WHERE id = %s",
+                    (empty_zone,),
+                )
+                with committed_auth(engine) as replacement:
+                    async with _live_request(
+                        stream, replacement, zone_id=empty_zone
+                    ) as (_, reopened):
+                        await _wait_data(reopened, 1)
+                        assert reopened[0]["status"] == 200
+                        assert _snapshot_data(reopened)[0] == []
+                        hold_eof.set()
+                        await asyncio.wait_for(target_task, 5)
+                        _execute(
+                            engine,
+                            "INSERT INTO cameras (zone_id, code, name, stream_url, is_online) "
+                            "VALUES (%s, %s, 'Reopened camera', 'rtsp://camera.local/c6', false)",
+                            (empty_zone, f"CAM-{uuid4().hex[:8]}"),
+                        )
+                        async with asyncio.timeout(5):
+                            while not _snapshot_data(reopened)[-1]:
+                                await asyncio.sleep(0.01)
+                        rows = _snapshot_data(reopened)[-1]
+                        assert rows[0]["camera"]["name"] == "Reopened camera"
+
+            hold_eof.set()
+            await asyncio.wait_for(target_task, 5)
+            _execute(
+                engine,
+                "INSERT INTO detections (kind, detected_at, zone_id, camera_id, direction) "
+                "VALUES ('people_flow', %s, %s, %s, 'IN')",
+                (clock.value - timedelta(minutes=1), master.zone_id, master.camera_id),
+            )
+            async with asyncio.timeout(5):
+                while not all(
+                    any(
+                        row["camera"]["id"] == master.camera_id
+                        and row["event_count"] == 1
+                        for row in _snapshot_data(messages)[-1]
+                    )
+                    for messages in (unfiltered, other)
+                ):
+                    await asyncio.sleep(0.01)
+
+            async with _live_request(
+                stream, auth, zone_id=master.zone_id
+            ) as (_, reused):
+                await _wait_data(reused, 1)
+                assert reused[0]["status"] == 200
+                assert _snapshot_data(reused)[0][0]["event_count"] == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("outcome", ["not-found", "expired", "wib-rollover"])
+async def test_zone_invalidated_after_admission_before_first_snapshot(
+    engine, monkeypatch, outcome
+):
+    with master_rows(engine) as master, committed_auth(engine) as auth:
+        midnight = datetime(2026, 1, 1, 17, tzinfo=UTC)
+        read_clock = Clock(midnight - timedelta(seconds=1))
+        stream = CameraEventStream(engine, now=read_clock)
+        clock = Clock(datetime.now(UTC))
+        _fast_adapter(monkeypatch, now=clock)
+        ready_to_read = asyncio.Event()
+        allow_read = asyncio.Event()
+        original_pass = stream._run_pass
+
+        async def wait_before_read():
+            ready_to_read.set()
+            await allow_read.wait()
+            await original_pass()
+
+        monkeypatch.setattr(stream, "_run_pass", wait_before_read)
+        if outcome == "wib-rollover":
+            original_read = stream._read_rows
+
+            def read_across_midnight(zone_id, as_of):
+                result = original_read(zone_id, as_of)
+                if as_of < midnight:
+                    _execute(
+                        engine,
+                        "UPDATE zones SET is_active = true WHERE id = %s",
+                        (master.zone_id,),
+                    )
+                    read_clock.value = midnight
+                return result
+
+            monkeypatch.setattr(stream, "_read_rows", read_across_midnight)
+        try:
+            async with _live_request(stream, auth, zone_id=master.zone_id) as request:
+                await asyncio.wait_for(ready_to_read.wait(), 5)
+                _execute(
+                    engine,
+                    "UPDATE zones SET is_active = false WHERE id = %s",
+                    (master.zone_id,),
+                )
+                if outcome == "expired":
+                    clock.value = datetime.fromtimestamp(auth.payload["exp"], UTC)
+                allow_read.set()
+                status, code = (
+                    (401, "TOKEN_EXPIRED") if outcome == "expired" else (404, "NOT_FOUND")
+                )
+                await _assert_response(request, status, code)
+                assert stream._total == 0
+        finally:
+            await stream.aclose()
+
+
+def test_zone_check_counts_and_deadline_share_a_snapshot(engine, monkeypatch):
+    with master_rows(engine) as master:
+        _execute(
+            engine,
+            "UPDATE cameras SET name = 'Original name' WHERE id = %s",
+            (master.camera_id,),
+        )
+        as_of = datetime(2026, 1, 1, 3, tzinfo=UTC)
+        original_counts = stream_module.camera_event_counts
+
+        def commit_before_counts(session, **kwargs):
+            # Zone validation has succeeded; commit an incompatible newer state.
+            with committed(engine) as connection:
+                connection.exec_driver_sql(
+                    "UPDATE zones SET is_active = false WHERE id = %(zone_id)s",
+                    master.params,
+                )
+                connection.exec_driver_sql(
+                    "UPDATE cameras SET name = 'Renamed' WHERE id = %(camera_id)s",
+                    master.params,
+                )
+                connection.exec_driver_sql(
+                    "INSERT INTO detections (kind, detected_at, zone_id, camera_id, direction) "
+                    "VALUES ('people_flow', %(future)s, %(zone_id)s, %(camera_id)s, 'IN')",
+                    {**master.params, "future": as_of + timedelta(minutes=1)},
+                )
+                connection.commit()
+            return original_counts(session, **kwargs)
+
+        monkeypatch.setattr(stream_module, "camera_event_counts", commit_before_counts)
+        stream = CameraEventStream(engine)
+        result = stream._read_rows(master.zone_id, as_of)
+        assert isinstance(result, tuple)
+        rows, deadline = result
+        assert rows[0]["camera"]["name"] == "Original name"
+        assert deadline is None
 
 
 def test_token_expiry_while_waiting_sends_401_before_headers(

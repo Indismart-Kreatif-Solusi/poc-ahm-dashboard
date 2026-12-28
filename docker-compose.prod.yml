@@ -66,7 +66,12 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
         NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME}
-        NEXT_PUBLIC_USE_MOCK: "false"
+        # Mock tetap aktif; integrasi API asli dibatasi lewat INTEGRATED_API.
+        # Kalau USE_MOCK=false, semua endpoint memanggil API asli termasuk yang
+        # belum ada di backend (/map, /detections, /app-shell, /cameras/{id}/stream),
+        # sehingga halaman terkait akan 404.
+        NEXT_PUBLIC_USE_MOCK: "true"
+        NEXT_PUBLIC_INTEGRATED_API: "true"
     container_name: ahm-frontend-${APP_ENV:-prod}
     restart: unless-stopped
     ports:

@@ -109,29 +109,12 @@ def previous_bounds(
 ) -> tuple[datetime, datetime] | None:
     if period == "live":
         return None
-    if period in ("today", "yesterday"):
-        return start - timedelta(days=1), end - timedelta(days=1)
-    if period in ("last_7_days", "last_30_days"):
-        shift = timedelta(days=7 if period == "last_7_days" else 30)
-        return start - shift, end - shift
-    if period == "this_month":
-        first_this_month = _month_start(wib_day(start))
-        first_last_month = _month_start(first_this_month - timedelta(days=1))
-        previous_start = wib_day_bounds(first_last_month)[0]
-        previous_end = previous_start + (end - start)
-        if previous_end > wib_day_bounds(first_this_month)[0]:
-            return None
-        return previous_start, previous_end
-    if period == "last_month":
-        first_this_month = wib_day(start)
-        first_last_month = _month_start(first_this_month - timedelta(days=1))
-        return wib_day_bounds(first_last_month)[0], start
-    if period == "custom":
-        try:
-            return start - (end - start), start
-        except OverflowError:
-            return None
-    assert_never(period)
+    try:
+        if period == "today":
+            return start - timedelta(days=1), end - timedelta(days=1)
+        return start - (end - start), start
+    except OverflowError:
+        return None
 
 
 def default_granularity(

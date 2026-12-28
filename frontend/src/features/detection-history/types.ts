@@ -24,13 +24,3 @@ export type Detection = {
 };
 
 export type DetectionsMeta = PaginationMeta;
-
-/** Kotak deteksi pada snapshot; koordinat relatif 0–1 terhadap ukuran gambar. */
-export type BoundingBox = { x: number; y: number; w: number; h: number; label: string };
-
-/** D2 `GET /detections/{id}` — satu item D1 + detail snapshot. */
-export type DetectionDetail = Detection & {
-  bounding_boxes: BoundingBox[];
-  confidence: number;
-  description: string;
-};

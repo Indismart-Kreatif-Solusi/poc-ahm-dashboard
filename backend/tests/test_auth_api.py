@@ -480,7 +480,9 @@ def test_expired_ancestor_identifies_session_only_for_logout(client, user_factor
     payload = jwt.decode(login["refresh_token"], settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
     payload["exp"] = datetime.now(UTC) - timedelta(seconds=1)
     expired = jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
-    assert client.post("/api/v1/auth/refresh", json={"refresh_token": expired}).status_code == 401
+    refresh = client.post("/api/v1/auth/refresh", json={"refresh_token": expired})
+    assert refresh.status_code == 401
+    assert refresh.json()["error"]["code"] == "TOKEN_EXPIRED"
     assert client.post("/api/v1/auth/logout", json={"refresh_token": expired}, headers={"Authorization": f"Bearer {rotated['access_token']}"}).status_code == 204
     assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {rotated['access_token']}"}).status_code == 401
 
