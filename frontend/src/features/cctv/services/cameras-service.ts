@@ -1,12 +1,7 @@
-import type { Camera, CameraPayload, CamerasMeta, CameraStream } from "@/features/cctv/types";
+import type { Camera, CameraPayload, CamerasMeta } from "@/features/cctv/types";
 import { send, type QueryInput } from "@/lib/api";
-import { fetchWithMeta, fetchWithMock } from "@/lib/fetcher";
-import {
-  mockCameras,
-  mockCameraStream,
-  mockCreateCamera,
-  mockUpdateCamera,
-} from "@/mocks/cameras-mock";
+import { fetchWithMeta } from "@/lib/fetcher";
+import { mockCameras, mockCreateCamera, mockUpdateCamera } from "@/mocks/cameras-mock";
 
 const CAMERAS_ENDPOINT = "/cameras";
 
@@ -31,11 +26,4 @@ export async function updateCamera(id: number, payload: CameraPayload) {
     mock: (body) => mockUpdateCamera(id, body),
   });
   return data;
-}
-
-/** C5 — URL playback (HLS) dari media server untuk satu kamera. */
-export function getCameraStream(id: number) {
-  return fetchWithMock<CameraStream>(`${CAMERAS_ENDPOINT}/${id}/stream`, () =>
-    mockCameraStream(id),
-  );
 }

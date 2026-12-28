@@ -1,10 +1,7 @@
-import type {
-  Detection,
-  DetectionDetail,
-  DetectionsMeta,
-} from "@/features/detection-history/types";
-import { ApiError, type ApiEnvelope, type QueryInput } from "@/lib/api";
+import type { Detection, DetectionsMeta } from "@/features/detection-history/types";
+import type { QueryInput } from "@/lib/api";
 import type { MockResolver } from "@/lib/api/client";
+import { todayWib } from "@/lib/clock";
 
 import seedFile from "@/mocks/detections.json";
 
@@ -36,9 +33,14 @@ type SeedFile = {
 const seed = seedFile as unknown as SeedFile;
 const TOTAL = seed.meta.total;
 
+// Jam header sudah memakai jam browser, jadi tanggal data mock ikut hari ini
+// (jamnya tetap) supaya filter `start_date`/`end_date` hari ini tetap cocok.
+const TODAY = todayWib();
+const rebaseToday = (iso: string) => `${TODAY}${iso.slice(10)}`;
+
 // Event terbaru = pelanggaran pertama di JSON (SZ-48213). Event arus orang
 // dimulai 11 detik sebelumnya, lalu mundur 11 detik per baris.
-const NEWEST_FLOW_AT = new Date(seed.violations[0].detected_at).getTime() - 11_000;
+const NEWEST_FLOW_AT = new Date(rebaseToday(seed.violations[0].detected_at)).getTime() - 11_000;
 const GAP_MS = 11_000;
 const FIRST_FLOW_ID = 912044;
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -73,9 +75,10 @@ function buildDataset(): Detection[] {
   });
 
   // Urut menurun berdasarkan waktu, seperti `ORDER BY detected_at DESC` di backend.
-  return [...seed.violations.map((row) => ({ ...row })), ...flow].sort((a, b) =>
-    b.detected_at.localeCompare(a.detected_at),
-  );
+  return [
+    ...seed.violations.map((row) => ({ ...row, detected_at: rebaseToday(row.detected_at) })),
+    ...flow,
+  ].sort((a, b) => b.detected_at.localeCompare(a.detected_at));
 }
 
 let dataset: Detection[] | null = null;
@@ -140,23 +143,3 @@ export const mockDetections: MockResolver<Detection[], DetectionsMeta> = (params
   };
 };
 
-/** Simulator D2 `GET /detections/{id}`: item D1 + kotak deteksi & confidence. */
-export function mockDetectionDetail(id: number): ApiEnvelope<DetectionDetail> {
-  const row = getDataset().find((item) => item.id === id);
-
-  if (!row) {
-    throw new ApiError("Deteksi tidak ditemukan", { code: "NOT_FOUND", status: 404 });
-  }
-
-  return {
-    success: true,
-    data: {
-      ...row,
-      bounding_boxes: row.snapshot_url
-        ? [{ x: 0.46, y: 0.4, w: 0.09, h: 0.32, label: "person" }]
-        : [],
-      confidence: 0.94,
-      description: `Terekam kamera ${row.camera.code} di zona ${row.zone.name}`,
-    },
-  };
-}

@@ -73,10 +73,10 @@ function toQueryInput(filters: DetectionFilters): QueryInput {
 
 /**
  * Kolom Snapshot: tombol "Buka snapshot" yang membuka dialog berisi foto
- * lengkap + kotak deteksi, sama seperti Live View. Sebelumnya tautan ini
+ * lengkap, sama seperti Live View. Sebelumnya tautan ini
  * membuka file gambar mentah di tab baru sehingga konteks event hilang.
  */
-function SnapshotCell({ item, onOpen }: { item: Detection; onOpen: (id: number) => void }) {
+function SnapshotCell({ item, onOpen }: { item: Detection; onOpen: (item: Detection) => void }) {
   if (!item.snapshot_url) {
     return <span className="text-muted-foreground">-</span>;
   }
@@ -84,7 +84,7 @@ function SnapshotCell({ item, onOpen }: { item: Detection; onOpen: (id: number) 
   return (
     <button
       type="button"
-      onClick={() => onOpen(item.id)}
+      onClick={() => onOpen(item)}
       aria-label={`Buka snapshot ${item.event_code}`}
       className="inline-flex items-center gap-1 whitespace-nowrap text-brand-ungu hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
     >
@@ -115,7 +115,7 @@ function DetectionRow({
   onOpenSnapshot,
 }: {
   item: Detection;
-  onOpenSnapshot: (id: number) => void;
+  onOpenSnapshot: (item: Detection) => void;
 }) {
   const chip = TYPE_CHIP[item.type as keyof typeof TYPE_CHIP] ?? FALLBACK_CHIP;
 
@@ -166,8 +166,8 @@ export function DetectionHistoryCard() {
   const [search, setSearch] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
-  // ID deteksi yang dialognya terbuka; `null` = tertutup.
-  const [snapshotId, setSnapshotId] = useState<number | null>(null);
+  // Deteksi yang dialognya terbuka; `null` = tertutup.
+  const [snapshotItem, setSnapshotItem] = useState<Detection | null>(null);
 
   // Setiap perubahan filter kembali ke halaman 1, kecuali perubahan halaman itu sendiri.
   const updateFilters = (patch: Partial<DetectionFilters>) => {
@@ -281,7 +281,7 @@ export function DetectionHistoryCard() {
                   <DetectionRow
                     key={item.id}
                     item={item}
-                    onOpenSnapshot={setSnapshotId}
+                    onOpenSnapshot={setSnapshotItem}
                   />
                 ))}
               </TableBody>
@@ -301,7 +301,7 @@ export function DetectionHistoryCard() {
         </div>
       </DashboardCard>
 
-      <SnapshotDialog detectionId={snapshotId} onClose={() => setSnapshotId(null)} />
+      <SnapshotDialog detection={snapshotItem} onClose={() => setSnapshotItem(null)} />
     </>
   );
 }

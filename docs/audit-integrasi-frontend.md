@@ -1,8 +1,10 @@
 # Audit Integrasi Frontend ↔ Backend
 
-Diperbarui: 10 Desember 2026
-Branch: `temp/api-integration-pending`
-Konteks: API masih **dummy** (data uji di schema terpisah), jadi ukuran "berhasil" bukan "field-nya terisi", melainkan **frontend membaca apa yang dikirim backend dan tidak mengarang nilainya sendiri**.
+Diperbarui: 15 Desember 2026 (pasca-merge PR #82, perubahan frontend menyusul)
+Branch: `develop` (PR #82 sudah merge)
+Konteks: saat audit ditulis, API masih **dummy** (data uji di schema terpisah), jadi ukuran "berhasil" bukan "field-nya terisi", melainkan **frontend membaca apa yang dikirim backend dan tidak mengarang nilainya sendiri**.
+
+> Pembaruan 15 Des 2026: C5 & D2 sudah dibatalkan mentor dan solusi penggantinya sudah dipasang di frontend (Live View jadi slot kosong, dialog snapshot memakai item D1). `GET /app-shell` dihapus dari frontend (identitas app jadi konstanta lokal, jam header ikut jam browser), `todayWib()` sudah memakai tanggal nyata. Ringkasan di bagian 1 dan 2.2 sudah disesuaikan.
 
 ---
 
@@ -11,13 +13,14 @@ Konteks: API masih **dummy** (data uji di schema terpisah), jadi ukuran "berhasi
 | Kategori | Jumlah | Arti |
 | :--- | :--- | :--- |
 | Endpoint **terintegrasi** (ada di backend, dipanggil API asli) | **15** | benar-benar tersambung |
-| Endpoint **masih mock** (belum ada di backend mana pun) | **5** | frontend memakai data palsu |
+| Endpoint **masih mock** (belum ada di backend) | **2** | frontend memakai data palsu (`/map`, `/detections`) |
+| Endpoint **dibatalkan** mentor (C5, D2) | **2** | tidak akan dibuat backend, sudah diganti solusinya |
 | Field kontrak **diabaikan** frontend | **1** (sudah diperbaiki) | penyebab data benar tapi tampilan salah |
-| Endpoint backend **belum dipakai** frontend | **2** | fitur backend menganggur |
-| File mock **mati** (tidak ada pemakai) | **2** | sisa yang bisa dihapus |
-| Bug integrasi **tertunda** (muncul saat endpoint jadi) | **1** | belum terasa sekarang |
+| Endpoint backend **belum dipakai** frontend | **1** (SSE `event-counts/stream`) | fitur backend menganggur, opsional |
+| File mock **mati** (tidak ada pemakai) | **0** | `reports.json` & `notifications.json` sudah dihapus |
+| Bug integrasi | **0** | `todayWib()` sudah memakai tanggal nyata |
 
-Angka penting: dari 20 endpoint yang dipanggil frontend, **15 sudah nyata** dan **5 masih palsu**. Tidak ada endpoint terintegrasi yang memakai mock secara diam-diam.
+Angka penting: dari 20 endpoint yang dipanggil frontend, **15 sudah nyata**, **2 masih palsu** (`/map`, `/detections`), dan **3 sudah tidak dipanggil lagi**: C5 & D2 dibatalkan mentor, `/app-shell` dihapus dari kontrak. Tidak ada endpoint terintegrasi yang memakai mock secara diam-diam.
 
 ---
 
@@ -43,21 +46,29 @@ Angka penting: dari 20 endpoint yang dipanggil frontend, **15 sudah nyata** dan 
 | `GET /predictions/timeseries` | Grafik prediksi vs aktual | **belum** (idem) |
 | `GET /predictions/zones` | Tabel prediksi per zona | **belum** (idem) |
 
-Enam endpoint terakhir sudah terintegrasi di kode, tapi **baru ada di branch `feat/occupancy-forecast`**. Di `develop` ia 404 — itu sebabnya PR frontend ini tidak boleh merge lebih dulu.
+Enam endpoint terakhir sudah terintegrasi di kode. Diperbarui 14 Des: `feat/occupancy-forecast` (#77) dan PR frontend ini (#82) sudah merge ke `develop`, jadi semuanya kini tersedia di branch utama.
 
-### 2.2 Masih mock (5)
+### 2.2 Masih mock (2) + 3 tidak dipakai lagi
 
-| Endpoint | Halaman yang kena | Data palsu yang terlihat |
-| :--- | :--- | :--- |
-| `GET /map` | Peta Area + kartu "Peta Area — Kepadatan" di Dashboard | angka okupansi zona, koordinat poligon, denah |
-| `GET /detections` | Riwayat Deteksi, Snapshot Pelanggaran, Live View | `SZ-48213`, `CAM-02`, jam `16:35:02`, thumbnail |
-| `GET /detections/{id}` | Dialog "Buka snapshot" | detail deteksi |
-| `GET /app-shell` | Header semua halaman | "Senin, 16 Nov 2026 · 16:35 WIB" |
-| `GET /cameras/{id}/stream` | Live View | URL HLS contoh |
+Diperbarui 14 Des: mentor memutuskan **C5 `GET /cameras/{id}/stream` dan D2 `GET /detections/{id}` tidak jadi dibuat**. Diperbarui 15 Des: solusi penggantinya sudah dipasang.
 
-**Kelima endpoint ini belum punya kode di backend mana pun**, termasuk di `feat/occupancy-forecast` (daftar route: `auth`, `cameras`, `occupancy`, `predictions`, `violations`, `zones` — tidak ada `detections`, `map`, atau `app_shell`). Jadi ini bukan pekerjaan integrasi frontend, tapi backend harus membuatnya dulu.
+| Endpoint | Halaman yang kena | Data palsu yang terlihat | Status |
+| :--- | :--- | :--- | :--- |
+| `GET /map` | Peta Area + kartu "Peta Area — Kepadatan" di Dashboard | angka okupansi zona, koordinat poligon, denah | masih mock |
+| `GET /detections` | Riwayat Deteksi, Snapshot Pelanggaran, Live View, Pelanggaran terbaru | `SZ-48213`, `CAM-02`, jam `16:35:02`, thumbnail | masih mock |
+| ~~`GET /detections/{id}`~~ (D2) | Dialog "Buka snapshot" | — | **dibatalkan** → dialog memakai item D1 yang diklik |
+| ~~`GET /cameras/{id}/stream`~~ (C5) | Live View | — | **dibatalkan** → tile jadi slot kosong |
+| ~~`GET /app-shell`~~ | Header & sidebar | — | **dihapus dari kontrak** → `APP_SHELL` konstanta lokal + jam browser |
 
-Yang **sudah siap** di sisi frontend: mapper DTO → view model. Contoh `area-map-service.ts` sudah meratakan `shape.points`, `thresholds`, dan `zone_id` kamera. Begitu `/map` jadi dengan kontrak yang sama, cukup tambahkan path-nya ke `INTEGRATED_PATH_PATTERNS`.
+**Kedua endpoint sisanya (`/map`, `/detections`) belum punya kode di backend mana pun** (daftar route `develop`: `auth`, `cameras`, `occupancy`, `predictions`, `violations`, `zones` — tidak ada `detections` atau `map`). Jadi ini bukan pekerjaan integrasi frontend, tapi backend harus membuatnya dulu.
+
+Konsekuensi pembatalan C5 dan D2 di frontend:
+
+- **D2** hanya dipakai `snapshot-dialog.tsx`. Dialog sekarang menerima item D1 yang diklik; `bounding_boxes` dan `confidence` tidak ditampilkan (hanya ada di response D2).
+- **C5** dipakai `camera-feed.tsx` (Live View). Tanpa C5, browser tidak punya URL yang bisa diputar (`stream_url` dari C1 berbentuk `rtsp://`). Keputusan akhir: tiap tile jadi **slot kosong** (kotak putus-putus + nama kamera), tanpa snapshot dan tanpa label LIVE. `hls.js`, `use-camera-stream.ts`, `hls-player.tsx`, dan `mockCameraStream` sudah dihapus.
+- **`/app-shell`**: `use-app-shell.ts`, `app-shell-service.ts`, `mocks/app-shell.json` dihapus; identitas app (`APP_SHELL`) jadi konstanta di `features/app-shell/constants.ts`, jam header ikut jam browser (`useNow`).
+
+Yang **sudah siap** di sisi frontend: mapper DTO → view model. Contoh `area-map-service.ts` sudah meratakan `shape.points`, `thresholds`, dan `zone_id` kamera. Begitu `/map` dan `/detections` jadi dengan kontrak yang sama, cukup tambahkan path-nya ke `INTEGRATED_PATH_PATTERNS`.
 
 ---
 
@@ -122,55 +133,46 @@ Mock tetap hidup karena `NEXT_PUBLIC_INTEGRATED_API=false` mematikannya per path
 | File | Untuk |
 | :--- | :--- |
 | `map.json` | `/map` |
-| `app-shell.json` | `/app-shell` |
 | `detections.json` + `detections-mock.ts` | `/detections` |
-| `cameras.json` + `cameras-mock.ts` | `/cameras/{id}/stream`, validasi form kamera |
-| `zones.json` + `zones-mock.ts` | validasi form zona |
+| `cameras.json` + `cameras-mock.ts` | fallback `/cameras` saat mock (bukan streaming lagi — C5 sudah dibatalkan) |
+| `zones.json` + `zones-mock.ts` | fallback `/zones` saat mock |
 | `login.json` + `login-mock.ts`, `logout-mock.ts`, `auth-me.json` | login saat mock |
 | `violations-*.json` (5 file) | fallback Pelanggaran |
 | `predictions-*.json` (3 file) | fallback Prediksi |
 | `occupancy-*.json` (3 file) + `camera-event-counts.json` | fallback Okupansi |
 
-### 5.2 File mock mati (2)
+`app-shell.json` sudah dihapus (bagian 2.2).
 
-| File | Kenapa mati |
-| :--- | :--- |
-| `reports.json` | rute `/reports` hanya halaman placeholder (`app/(app)/[slug]/page.tsx`), tidak ada service yang membacanya |
-| `notifications.json` | idem untuk `/notifications` |
+### 5.2 File mock mati (0)
 
-Keduanya sisa dari sebelum halaman placeholder dipakai. Aman dihapus, tapi belum saya sentuh karena di luar cakupan audit ini — bilang saja kalau mau dibersihkan.
+`reports.json` dan `notifications.json` sudah dihapus; tidak ada lagi file mock tanpa pemakai.
 
 ---
 
-## 6. Bug integrasi yang akan muncul nanti
+## 6. Bug integrasi yang akan muncul nanti (sudah diperbaiki)
 
-### 6.1 `todayWib()` membekukan tanggal selama `USE_MOCK=true`
+### 6.1 `todayWib()` membekukan tanggal selama `USE_MOCK=true` — selesai
+
+Dulu `lib/clock.ts` memakai `MOCK_NOW = "2026-11-16T16:35:30+07:00"` dan `referenceNow()` yang
+bergantung pada `USE_MOCK`, sehingga `todayWib()` selalu mengembalikan 16 Nov 2026 selama mode
+mock aktif.
+
+**Perbaikannya (15 Des 2026):** `MOCK_NOW`/`referenceNow()` dihapus dan `todayWib()` selalu memakai
+jam sekarang:
 
 ```ts
 // lib/clock.ts
-const MOCK_NOW = "2026-11-16T16:35:30+07:00";
-
-export function referenceNow(): Date {
-  return USE_MOCK ? new Date(MOCK_NOW) : new Date();
-}
-
 export function todayWib(): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(referenceNow());
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date());
 }
 ```
 
-`todayWib()` dipakai untuk `start_date`/`end_date` oleh **dua pemakai**, keduanya konsumen `/detections`:
+Data mock `/detections` (`mocks/detections-mock.ts`) ikut di-rebase ke `todayWib()` supaya galeri
+snapshot tetap terisi saat `/detections` masih mock. Jam header juga tidak lagi beku: `page-header.tsx`
+memakai `useNow()` (jam browser, diselaraskan ke pergantian menit) dan `APP_SHELL` konstanta lokal.
 
-| Pemakai | Endpoint | Aman sekarang? |
-| :--- | :--- | :--- |
-| `violation-snapshot-gallery.tsx` | `/detections` | ya, karena mock |
-| `recent-violations-card.tsx` (Live View) | `/detections` | ya, karena mock |
-
-**Kenapa belum jadi bug:** `/detections` masih mock, dan data mock-nya juga dibekukan di 16 Nov 2026. Jadi permintaan dan data konsisten.
-
-**Kenapa akan jadi bug:** begitu `/detections` diintegrasikan, frontend akan meminta data tanggal **16 Nov 2026** padahal hari ini Desember. Hasilnya galeri kosong tanpa error — jenis bug yang paling sulit dilacak.
-
-**Rencana perbaikan (belum dikerjakan):** `referenceNow()` tidak boleh lagi bergantung pada `USE_MOCK` global, tapi pada apakah **data yang sedang ditampilkan** berasal dari mock. Cara paling sederhana: hapus `MOCK_NOW` dan selalu pakai jam sekarang, lalu perbaiki data mock deteksi agar relatif terhadap hari ini. Ini sebaiknya dikerjakan bersamaan dengan integrasi `/detections`, bukan sekarang.
+Sisa risiko tinggal satu: begitu `/detections` diintegrasikan, `start_date`/`end_date` sudah benar
+(hari ini); tidak ada lagi bug tanggal.
 
 ---
 
@@ -224,6 +226,7 @@ E2E 7 halaman tetap 0 console error, 0 exception, 0 HTTP ≥400.
 ## 8. Kesimpulan
 
 1. **Integrasi 15 endpoint sudah benar.** Tidak ada lagi field kontrak yang diabaikan (setelah `forecasted_zones` dan `shift` diperbaiki).
-2. **5 endpoint masih mock karena backend belum punya kodenya.** Bukan utang frontend.
-3. **Satu bug tertunda** (`todayWib`) perlu diselesaikan bersamaan dengan integrasi `/detections`.
-4. **Perbaikan kecil yang sudah dikerjakan:** pesan error KPI yang informatif (bagian 7) dan penghapusan 2 file mock mati (`reports.json`, `notifications.json`).
+2. **2 endpoint masih mock (`/map`, `/detections`) karena backend belum punya kodenya.** Bukan utang frontend.
+3. **C5, D2, dan `/app-shell` sudah keluar dari kode.** Solusinya: Live View slot kosong, dialog snapshot pakai item D1, identitas app konstanta lokal + jam browser.
+4. **`todayWib()` sudah diperbaiki** (bagian 6.1) — tidak ada bug tanggal lagi; data mock `/detections` di-rebase ke hari ini.
+5. **Perbaikan kecil yang sudah dikerjakan:** pesan error KPI yang informatif (bagian 7) dan penghapusan 2 file mock mati (`reports.json`, `notifications.json`).
