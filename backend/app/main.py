@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from typing import Any, cast
 
 import psycopg
+from anyio import Semaphore
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.engine import Engine
@@ -36,6 +37,7 @@ from app.routes import (
     area_map,
     auth,
     cameras,
+    detections,
     occupancy,
     predictions,
     violations,
@@ -163,12 +165,18 @@ class _HealthProbe:
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
+    detection_media_base_url = settings.require_detection_media_base_url()
     # Created eagerly but started lazily: no LISTEN session or task runs until
     # the first stream subscribes.
     stream = CameraEventStream(engine)
     health_probe = _HealthProbe(engine)
     try:
-        yield {"c6_stream": stream, "health_probe": health_probe}
+        yield {
+            "c6_stream": stream,
+            "health_probe": health_probe,
+            "detection_media_base_url": detection_media_base_url,
+            "detection_export_slot": Semaphore(1),
+        }
     finally:
         health_cleanup = asyncio.create_task(health_probe.aclose())
         try:
@@ -188,6 +196,7 @@ class _App(FastAPI):
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
+            expose_headers=["Content-Disposition"],
         )
         self._request_logging = RequestLoggingMiddleware(cors, self.routes)
 
@@ -280,6 +289,7 @@ for router in (
     area_map.router,
     zones.router,
     cameras.router,
+    detections.router,
     occupancy.router,
     violations.router,
     predictions.router,

@@ -5,8 +5,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
-from app.config import Settings
+from app.config import Settings, settings
+from app.main import app
 
 BASE = {
     "POSTGRES_USER": "u",
@@ -61,14 +63,42 @@ def test_api_import_does_not_require_bootstrap_credentials(tmp_path, shift):
             "from fastapi.testclient import TestClient\n"
             "blocked = AssertionError('API startup connected to PostgreSQL')\n"
             "with patch('psycopg.connect', side_effect=blocked), "
+            "patch('psycopg.Connection.connect', side_effect=blocked), "
             "patch('psycopg.AsyncConnection.connect', side_effect=blocked):\n"
             "    from app.main import app\n"
             "    with TestClient(app):\n"
             "        pass\n"
         ),
+        DETECTION_MEDIA_BASE_URL="https://media.example.test/snapshots",
         **shift_env,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "",
+        "http://bucket.s3.example.test/snapshots",
+        "https:///snapshots",
+        "https://user:secret@bucket.s3.example.test/snapshots",
+        "https://bucket.s3.example.test/snapshots?",
+        "https://bucket.s3.example.test/snapshots#",
+        "https://bucket.s3.example.test:/snapshots",
+        "https://bucket.s3.example.test:0/snapshots",
+        "https://bucket.s3.example.test:65536/snapshots",
+        "https://-bucket.s3.example.test/snapshots",
+        "https://bucket.s3.example.test/snap\tshots",
+        "https://bucket.s3.example.test/snap%zz",
+        "https://bucket.s3.example.test/" + "s" * 501,
+    ],
+)
+def test_api_startup_refuses_invalid_detection_media_prefix(prefix, monkeypatch):
+    monkeypatch.setattr(settings, "DETECTION_MEDIA_BASE_URL", prefix)
+    with pytest.raises(ValueError, match="DETECTION_MEDIA_BASE_URL") as exc, TestClient(app):
+        pytest.fail("invalid detection media prefix allowed API startup")
+    if prefix:
+        assert prefix not in str(exc.value)
 
 
 def test_runtime_engine_caps_driver_connect(tmp_path):
@@ -80,7 +110,7 @@ from unittest.mock import patch
 
 from app.database import engine
 
-with patch("psycopg.connect", side_effect=RuntimeError("synthetic driver")) as connect:
+with patch("psycopg.Connection.connect", side_effect=RuntimeError("synthetic driver")) as connect:
     try:
         engine.connect()
     except RuntimeError as exc:
@@ -336,7 +366,8 @@ def test_integration_requires_a_proven_disposable_target(tmp_path, override, err
                 "import sys\n"
                 "import pytest\n"
                 "from unittest.mock import patch\n"
-                "with patch('psycopg.connect', side_effect=AssertionError('Unverified DB connection')):\n"
+                "with patch('psycopg.connect', side_effect=AssertionError('Unverified DB connection')), "
+                "patch('psycopg.Connection.connect', side_effect=AssertionError('Unverified DB connection')):\n"
                 "    sys.exit(pytest.main(['-q', sys.argv[1]]))"
             ),
             f"{BACKEND_DIR / 'tests/test_seed.py'}::test_seed_first_run_creates_floor_zones_cameras",
@@ -384,6 +415,7 @@ def unexpected_connection(*args, **kwargs):
     pytest.fail("An unverified application engine reached psycopg")
 
 psycopg.connect = unexpected_connection
+psycopg.Connection.connect = unexpected_connection
 assert pytest.main(["--collect-only", "-q", sys.argv[1]]) == 0
 
 from app import database

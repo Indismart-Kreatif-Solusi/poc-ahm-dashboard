@@ -35,6 +35,7 @@ def _init_test_settings(instance: BaseSettings) -> None:
         ADMIN_PASSWORD="pytest-only-admin-password",
         VIEWER_USERNAME="viewer",
         VIEWER_PASSWORD="pytest-only-viewer-password",
+        DETECTION_MEDIA_BASE_URL="https://media.example.test/snapshots/",
     )
 
 
@@ -44,8 +45,8 @@ with pytest.MonkeyPatch.context() as import_patch:
     import_patch.setattr(BaseSettings, "__init__", _init_test_settings)
     from app.config import settings
 
+from app.database import create_database_engine, get_session
 from app.database import engine as _unverified_engine
-from app.database import get_session
 
 
 @event.listens_for(_unverified_engine, "do_connect")
@@ -212,7 +213,7 @@ def engine(tmp_path_factory: pytest.TempPathFactory, request: pytest.FixtureRequ
         for key, value in connection_env.items():
             app_env.setenv(key, value)
             app_env.setattr(settings, key, port if key == "POSTGRES_PORT" else value)
-        test_engine = create_engine(test_url, poolclass=NullPool)
+        test_engine = create_database_engine(test_url, poolclass=NullPool)
         try:
             # Resolve seed while it still imports the guarded app.database.engine.
             app_env.setattr("app.seed.engine", test_engine)

@@ -9,7 +9,8 @@ Lingkungan acuan: Python 3.13, uv 0.11.13, PostgreSQL 16.
 ### Docker Compose
 
 Dari root repo, salin [`.env.example`](../.env.example) ke `.env`. Atur
-`POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, dan `JWT_SECRET`.
+`POSTGRES_USER`, `POSTGRES_PASSWORD`, dan `POSTGRES_DB`. Isi juga
+`JWT_SECRET` dan `DETECTION_MEDIA_BASE_URL` sebelum menjalankan Compose.
 Pastikan volume `ahm_dashboard_pgdata` baru atau sudah diverifikasi untuk
 konfigurasi ini; mengganti nama proyek Compose saja tidak mengisolasi volume.
 
@@ -32,29 +33,53 @@ dan `POSTGRES_PORT` sesuai server PostgreSQL yang sudah berjalan. Template
 host memakai `5433`; bila memakai database dari Compose root, gunakan port
 host yang dipublikasikan, bukan hostname `db`.
 
-Setelah konfigurasi diisi, jalankan ini **hanya untuk database baru**:
+Sebelum menjalankan `uvicorn`, isi `JWT_SECRET` dan
+`DETECTION_MEDIA_BASE_URL` di `backend/.env`. Lihat
+[Konfigurasi API dan seed](#konfigurasi-api-dan-seed) untuk format nilainya.
+
+Pasang dependensi dari `backend/`:
 
 ```bash
 uv sync --locked --python 3.13
+```
+
+Untuk database baru atau skema yang belum mutakhir, pastikan `.env` menunjuk
+ke database yang benar, lalu jalankan migrasi. Lewati langkah ini jika skema
+sudah di `head`.
+
+```bash
 uv run --locked --no-sync alembic upgrade head
+```
+
+Untuk mengisi data awal pada database baru, isi kredensial seed di `backend/.env`
+dan jalankan perintah berikut. Langkah ini opsional.
+
+```bash
 uv run --locked --no-sync python -m app.seed
+```
+
+Seed menambahkan lantai, zona, kamera, admin, dan viewer tanpa merotasi
+kredensial atau mengubah peran/status akun yang sudah ada.
+
+Setelah database siap, jalankan API dengan perintah yang sama untuk database
+baru maupun yang sudah ada:
+
+```bash
 uv run --locked --no-sync uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload --no-access-log --ws none
 ```
 
-Seed opsional: menambahkan lantai, zona, kamera, admin, dan viewer; tidak
-merotasi kredensial atau mengubah peran/status akun yang sudah ada.
-
 ### Konfigurasi API dan seed
 
-| Variabel                                                     | Ketentuan                                                                                                                            |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `JWT_SECRET`                                                 | Wajib untuk API; rahasia acak minimal 32 karakter, misalnya hasil `openssl rand -hex 32`.                                            |
-| `JWT_ALGORITHM`, `ACCESS_TOKEN_EXPIRE_SECONDS`               | `HS256` (default), `HS384`, atau `HS512`; umur access token berupa detik positif (default `3600`), dibatasi sisa umur sesi.          |
-| `FRONTEND_HOST`                                              | Origin yang diizinkan CORS, termasuk skema dan port. Default Compose `http://localhost:3000`; template host `http://localhost:5173`. |
-| `ADMIN_USERNAME`, `VIEWER_USERNAME`                          | Wajib untuk seed; maksimal 50 karakter setelah whitespace tepi dibuang, tanpa NUL, dan harus berbeda setelah pelipatan huruf ASCII.  |
-| `ADMIN_PASSWORD`, `VIEWER_PASSWORD`                          | Wajib untuk seed; tidak boleh kosong, hanya whitespace, lebih dari 200 karakter, atau berakhir dengan NUL.                           |
-| `PREDICTIONS_BAND_PCT`                                       | Pita tampilan P2, bukan interval statistik. Bilangan bulat `0..100`, default `8`.                                                    |
-| `VIOLATIONS_NIGHT_SHIFT_START`, `VIOLATIONS_NIGHT_SHIFT_END` | Dua jam WIB `HH:MM` yang berbeda, atau kosongkan keduanya untuk menonaktifkan penanda. Jadwal boleh melintasi tengah malam.          |
+| Variabel                                                     | Ketentuan                                                                                                                                                                  |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `JWT_SECRET`                                                 | Wajib untuk API; rahasia acak minimal 32 karakter, misalnya hasil `openssl rand -hex 32`.                                                                                  |
+| `JWT_ALGORITHM`, `ACCESS_TOKEN_EXPIRE_SECONDS`               | `HS256` (default), `HS384`, atau `HS512`; umur access token berupa detik positif (default `3600`), dibatasi sisa umur sesi.                                                |
+| `FRONTEND_HOST`                                              | Origin yang diizinkan CORS, termasuk skema dan port. Default Compose `http://localhost:3000`; template host `http://localhost:5173`.                                       |
+| `ADMIN_USERNAME`, `VIEWER_USERNAME`                          | Wajib untuk seed; maksimal 50 karakter setelah whitespace tepi dibuang, tanpa NUL, dan harus berbeda setelah pelipatan huruf ASCII.                                        |
+| `ADMIN_PASSWORD`, `VIEWER_PASSWORD`                          | Wajib untuk seed; tidak boleh kosong, hanya whitespace, lebih dari 200 karakter, atau berakhir dengan NUL.                                                                 |
+| `DETECTION_MEDIA_BASE_URL`                                   | Wajib saat API startup. Prefix HTTPS publik snapshot dan thumbnail, maksimal 500 karakter, tanpa kredensial, query, atau fragmen. Tidak diperlukan oleh Alembic atau seed. |
+| `PREDICTIONS_BAND_PCT`                                       | Pita tampilan P2, bukan interval statistik. Bilangan bulat `0..100`, default `8`.                                                                                          |
+| `VIOLATIONS_NIGHT_SHIFT_START`, `VIOLATIONS_NIGHT_SHIFT_END` | Dua jam WIB `HH:MM` yang berbeda, atau kosongkan keduanya untuk menonaktifkan penanda. Jadwal boleh melintasi tengah malam.                                                |
 
 ## Pengujian
 
@@ -83,6 +108,8 @@ parameter yang tersedia.
 | Z2–Z4, C2–C4        | `POST /zones`, `POST /cameras`; `PUT` atau `DELETE` pada rute dengan ID | `admin`                                                                     |
 | C6, C6b             | `GET /cameras/event-counts`, `GET /cameras/event-counts/stream`         | `admin`, `viewer`                                                           |
 | O1–O3, V1–V3, P1–P3 | `GET` untuk okupansi, pelanggaran, dan prediksi                         | `admin`, `viewer`                                                           |
+| D1                  | `GET /detections`                                                       | `admin`, `viewer`                                                           |
+| D3                  | `GET /detections/export`                                                | `admin`, `viewer`                                                           |
 | M1                  | `GET /map`                                                              | `admin`, `viewer`                                                           |
 
 ### Peta Area (M1)
@@ -187,6 +214,57 @@ writer lain.
   contoh publik. Tanpa filter, hitung per kamera dan tampilkan zona saat ini.
   Dengan `zone_id`, gunakan zona yang tercatat pada deteksi; sertakan kamera
   yang kini di zona itu atau punya deteksi yang cocok di sana.
+
+### Riwayat deteksi (D1)
+
+- Tanpa tanggal, daftar memakai hari ini WIB hingga sebelum waktu request.
+  Untuk histori, kirim `start_date` dan `end_date` bersama (`YYYY-MM-DD`),
+  maksimal 90 tanggal inklusif. Zona mengikuti event, bukan zona kamera
+  saat ini; kamera dan zona nonaktif tetap dapat difilter.
+- `q` mencari potongan nama kamera secara literal (abaikan kapitalisasi),
+  ID numerik, atau kode `CE-<id>` / `SZ-<id>`. Gunakan `sort=detected_at`
+  untuk urutan terlama; default `-detected_at`. ID memecah seri waktu dalam
+  arah urutan yang sama.
+- `meta.total` menghitung semua baris yang memenuhi filter sebelum
+  pagination. `has_snapshot` memeriksa key snapshot asli, bukan thumbnail:
+  untuk hitungan seluruh pelanggaran hari ini, jangan kirim filter ini.
+  Halaman di luar hasil mengembalikan daftar kosong dengan total yang sama.
+- Key snapshot atau thumbnail yang tidak ada menghasilkan URL `null`.
+  URL yang dikembalikan bersifat publik dan tidak kedaluwarsa, bukan signed
+  URL. Bearer hanya melindungi daftar D1, bukan objek S3. API tidak memeriksa
+  keberadaan objek dan tidak mengubah akses bucket.
+
+### Ekspor riwayat deteksi (D3)
+
+- `GET /api/v1/detections/export` menerima filter dan sort D1 tanpa
+  `page` atau `per_page`. Tanpa tanggal, ekspor memakai hari ini WIB;
+  rentang eksplisit tetap maksimal 90 tanggal inklusif.
+- Unduhan `history-deteksi_<start>_<end>.csv` berisi seluruh hasil filter
+  dalam UTF-8 dengan BOM. Hasil kosong tetap memuat header. Sel nama zona
+  atau kamera yang berisiko terbaca sebagai formula diberi awalan `Teks: `.
+  URL snapshot tetap publik seperti D1, dan sel kosong jika snapshot tidak ada.
+- Kirim bearer via header. Aplikasi browser lintas origin yang diizinkan
+  dapat membaca `Content-Disposition` untuk nama file. Untuk file besar,
+  klien yang ingin tetap hemat memori harus membaca dan menyimpan body
+  per potongan; `response.blob()` membaca seluruh body sebelum hasil tersedia.
+- Bearer, format parameter, dan rentang tanggal divalidasi sebelum slot
+  diambil. Parameter yang gagal validasi ini tetap mendapat `400` saat
+  slot penuh. Ekspor valid kedua dalam proses yang sama mendapat `503`;
+  keberadaan kamera atau zona baru diperiksa setelah slot tersedia.
+- Setelah slot diambil, anggaran persiapan dan transfer adalah 120 detik.
+  PostgreSQL membatasi tiap operasi SQL ekspor hingga 15 detik. Batas
+  tunggu driver untuk operasi pada koneksi yang sudah terbuka adalah 17
+  detik atau sisa anggaran, mana yang lebih pendek. Setiap pengiriman ke
+  klien dibatasi 5 detik.
+- Timeout saat persiapan menghasilkan `503` JSON sebelum attachment.
+  Koneksi baru dari pool, termasuk resolusi hostname, bisa tertahan di
+  luar batas tunggu I/O tersebut. Jika koneksi putus atau anggaran habis,
+  worker DB yang masih berjalan ditunggu dan cleanup punya anggaran I/O
+  driver 2 detik. Karena itu 120 detik bukan jaminan respons selesai atau
+  slot langsung bebas; ekspor lain bisa tetap mendapat `503` saat slot
+  tertahan. Koneksi yang mengalami timeout I/O dibuang.
+- Ulangi unduhan jika body tidak selesai: `200` saja bukan tanda sukses,
+  dan unduhan tidak bisa dilanjutkan dari posisi sebelumnya.
 
 ### Stream C6
 
