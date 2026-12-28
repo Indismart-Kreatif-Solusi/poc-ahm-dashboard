@@ -158,6 +158,11 @@ writer lain.
   saat edit. Kamera baru offline. Status online memerlukan `is_active`
   dan `is_online`; backend tidak menebak status dari usia heartbeat.
   Writer status mengelola `is_online` dan `last_seen_at`.
+- **C3:** `is_active` boleh dihilangkan untuk mempertahankan nilai tersimpan;
+  jika dikirim, nilainya harus boolean, bukan `null`. Default C2 tetap `true`.
+  Pindah zona pada lantai yang sama menjaga posisi marker. Pindah lintas
+  lantai menghapus posisi lama sampai dikalibrasi ulang; histori deteksi
+  tidak berpindah.
 - **ID:** filter zona C1/C6/C6b, C3/C4 `camera_id`, serta Z3/Z4 `zone_id`
   menerima `1..2_147_483_647`. ID tidak valid mendapat `400`; resource yang
   tidak ditemukan mendapat `404`. Filter zona C1/C6/C6b juga menolak zona

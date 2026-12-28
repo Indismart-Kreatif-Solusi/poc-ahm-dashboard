@@ -3,6 +3,8 @@ import re
 from urllib.parse import urlsplit
 
 from pydantic import Field, StrictBool, field_validator
+from pydantic.json_schema import SkipJsonSchema
+from pydantic_core import PydanticKnownError
 
 from app.schemas.common import JsonInteger, StrictModel
 
@@ -16,11 +18,10 @@ class CameraEventStreamQuery(StrictModel):
     zone_id: int | None = Field(default=None, ge=ZONE_ID_MIN, le=ZONE_ID_MAX)
 
 
-class CameraWrite(StrictModel):
+class _CameraFields(StrictModel):
     name: str = Field(min_length=1, max_length=100)
     stream_url: str = Field(min_length=1, max_length=500)
     zone_id: JsonInteger = Field(ge=ZONE_ID_MIN, le=ZONE_ID_MAX)
-    is_active: StrictBool = True
 
     @field_validator("name")
     @classmethod
@@ -67,4 +68,21 @@ class CameraWrite(StrictModel):
                     raise ValueError
         except (ValueError, UnicodeError):
             raise ValueError("format stream_url tidak valid") from None
+        return value
+
+
+class CameraWrite(_CameraFields):
+    is_active: StrictBool = True
+
+
+class CameraUpdate(_CameraFields):
+    # The default factory represents omission without advertising a schema default.
+    is_active: StrictBool | SkipJsonSchema[None] = Field(default_factory=lambda: None)
+
+    @field_validator("is_active", mode="before")
+    @classmethod
+    def validate_is_active(cls, value: object) -> bool:
+        # Check before the union to report invalid input against is_active itself.
+        if not isinstance(value, bool):
+            raise PydanticKnownError("bool_type")
         return value
