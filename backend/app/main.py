@@ -32,7 +32,15 @@ from app.core.middleware import (
 )
 from app.core.request_logging import RequestLoggingMiddleware, redact_exception_details
 from app.database import engine
-from app.routes import auth, cameras, occupancy, predictions, violations, zones
+from app.routes import (
+    area_map,
+    auth,
+    cameras,
+    occupancy,
+    predictions,
+    violations,
+    zones,
+)
 from app.services.camera_event_stream import CameraEventStream
 
 settings.validate_auth()
@@ -269,6 +277,7 @@ app.add_middleware(BodyLimitMiddleware, max_bytes=MAX_BODY_BYTES)
 
 for router in (
     auth.router,
+    area_map.router,
     zones.router,
     cameras.router,
     occupancy.router,

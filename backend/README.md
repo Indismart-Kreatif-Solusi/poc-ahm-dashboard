@@ -83,8 +83,45 @@ parameter yang tersedia.
 | Z2–Z4, C2–C4        | `POST /zones`, `POST /cameras`; `PUT` atau `DELETE` pada rute dengan ID | `admin`                                                                     |
 | C6, C6b             | `GET /cameras/event-counts`, `GET /cameras/event-counts/stream`         | `admin`, `viewer`                                                           |
 | O1–O3, V1–V3, P1–P3 | `GET` untuk okupansi, pelanggaran, dan prediksi                         | `admin`, `viewer`                                                           |
+| M1                  | `GET /map`                                                              | `admin`, `viewer`                                                           |
 
-`GET /health` di luar `/api/v1` dan tidak memerlukan autentikasi.
+### Peta Area (M1)
+
+`GET /api/v1/map` mengembalikan denah lantai aktif ber-ID terkecil. Gunakan
+`?floor=<id>` untuk memilih satu lantai aktif lainnya. `floor` adalah satu-satunya
+filter M1. ID tidak valid menghasilkan `400 VALIDATION_ERROR`; lantai tidak
+tersedia atau metadata denah belum lengkap menghasilkan `404 NOT_FOUND`.
+
+`data.floor_plan` berisi URL gambar CDN dan ukuran aslinya. Titik
+`zones[].shape.points` dan `cameras[].position` relatif terhadap seluruh
+gambar (`0..1`, asal kiri atas). Poligon tanpa bidang isian tidak dikirim;
+kamera yang punya posisi tetap terlihat walau zonanya tidak punya poligon.
+`zone_id`, bukan letak marker, menentukan zona kamera. Kamera dalam pemeliharaan
+tetap tampil sebagai `offline`. Denah yang lengkap tanpa objek menghasilkan
+`200` dengan dua daftar kosong.
+
+`updated_at` adalah waktu snapshot WIB yang dipakai untuk hitungan okupansi,
+bukan waktu gambar diunggah. Status mengikuti O2: `safe` di bawah 85%,
+`warning` mulai 85%, `critical` mulai 90%. Daftar zona dan ringkasan halaman
+tetap berasal dari O2 dan O1; keduanya tidak otomatis terfilter per lantai.
+
+Seed Basement P1 memakai [denah 1201 × 1101](https://i.ibb.co.com/4nkKCDbK/floorplan-parking-lot.png).
+Migrasi data hanya mengganti metadata dan geometri yang masih cocok dengan
+seed lama. Bila gambar lantai sudah dikustomisasi, seluruh koordinat lantai
+itu dilewati. Simpan nilai lama sebelum upgrade instalasi nyata: downgrade
+bukan cara memulihkan koordinat yang telah diedit operator.
+
+**Sebelum merge, push, atau dispatch yang memicu rilis staging/produksi**,
+cek `alembic current` pada tiap target. Pastikan revisinya sama dengan head
+artefak atau berada di jalur upgrade ke head menurut `alembic history`.
+Tahan rilis bila jalurnya tidak dapat diverifikasi. Compose produksi
+menjalankan `alembic upgrade head` saat startup tetapi tidak menghentikan
+writer lain.
+
+- Jika upgrade melewati `mapseed0001`, siapkan cadangan denah dan koordinat
+  yang bisa dipulihkan. Hentikan semua penulisan kamera, termasuk dari
+  instance lama dan writer status, dan tunggu transaksi yang masih aktif
+  selesai. Tahan rilis bila jeda itu tidak dapat dipastikan.
 
 ### Sesi dan batas permintaan
 
