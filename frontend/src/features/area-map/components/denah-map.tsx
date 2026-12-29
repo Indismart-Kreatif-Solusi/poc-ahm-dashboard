@@ -1,8 +1,8 @@
 "use client";
 
 import { Video } from "lucide-react";
-import Image from "next/image";
 
+import { useFloorPlanSrc } from "@/features/area-map/hooks/use-floorplan-src";
 import type { AreaMapData, AreaZone } from "@/features/area-map/types";
 import {
   asRectangle,
@@ -50,6 +50,7 @@ export function DenahMap({
 }: DenahMapProps) {
   const { floorPlan, thresholds, zones, cameras } = data;
   const activeZone = zones.find((zone) => zone.id === activeId) ?? null;
+  const { src: floorPlanSrc, onError: onFloorPlanError } = useFloorPlanSrc(floorPlan.imageUrl);
 
   return (
     <div className={cn("w-full", className)}>
@@ -57,14 +58,19 @@ export function DenahMap({
         className="relative w-full overflow-hidden rounded-lg border bg-white"
         style={{ aspectRatio: `${floorPlan.width} / ${floorPlan.height}` }}
       >
-      <Image
-        src={floorPlan.imageUrl}
+      {/*
+        Denah memakai <img> biasa, bukan `next/image`: `floorPlan.imageUrl`
+        berasal dari database sehingga host-nya (CDN) tidak diketahui saat
+        build dan akan ditolak `next/image` kalau tidak terdaftar di
+        `next.config.ts`. `object-fill` menjaga koordinat zona tetap presisi.
+      */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={floorPlanSrc}
         alt={`Denah parkir ${data.floor}`}
-        fill
-        sizes="(min-width: 1280px) 70vw, 100vw"
         draggable={false}
-        priority
-        className="object-fill select-none"
+        onError={onFloorPlanError}
+        className="absolute inset-0 size-full object-fill select-none"
       />
 
       {/* Overlay zona: garis putus-putus sesuai Figma */}

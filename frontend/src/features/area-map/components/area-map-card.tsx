@@ -1,13 +1,13 @@
 "use client";
 
 import { ChartScatter } from "lucide-react";
-import Image from "next/image";
 import { useState } from "react";
 
 import { DashboardCard } from "@/components/shared/dashboard-card";
 import { LiveSelect, type LiveMode } from "@/components/shared/live-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAreaMap } from "@/features/area-map/hooks/use-area-map";
+import { useFloorPlanSrc } from "@/features/area-map/hooks/use-floorplan-src";
 import type { AreaMapData, AreaZone, RiskThresholds } from "@/features/area-map/types";
 import {
   asRectangle,
@@ -18,8 +18,6 @@ import {
 } from "@/features/area-map/utils";
 import { formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
-
-const FLOORPLAN_FALLBACK = "/images/floorplan-parking-lot.png";
 
 // Sudut kotak zona di dalam SVG (satuan viewBox denah), kira-kira 3 px saat denah 288 px.
 const ZONE_RADIUS = 12;
@@ -54,6 +52,8 @@ type FloorPlanProps = ZoneHoverProps & { floorPlan: AreaMapData["floorPlan"] };
  * Badge nomor sengaja tetap HTML supaya ukurannya tidak ikut membesar di layar lebar.
  */
 function FloorPlan({ zones, thresholds, activeId, onActiveChange, floorPlan }: FloorPlanProps) {
+  const { src, onError } = useFloorPlanSrc(floorPlan.imageUrl);
+
   return (
     <div
       className={cn(
@@ -62,15 +62,21 @@ function FloorPlan({ zones, thresholds, activeId, onActiveChange, floorPlan }: F
       )}
       style={{ aspectRatio: `${floorPlan.width} / ${floorPlan.height}` }}
     >
-      {/* Gambar mengisi penuh kotak, jadi koordinat zona (persen) selalu pas di atas denah */}
-      <Image
-        src={floorPlan.imageUrl || FLOORPLAN_FALLBACK}
+      {/*
+        `floor_plan.image_url` datang dari database dan bisa menunjuk ke CDN
+        (mis. https://cdn.contoh.id/...). `next/image` menolak host yang tidak
+        terdaftar di `next.config.ts` saat render, jadi denah memakai <img>
+        biasa: asal gambarnya tidak lagi bergantung pada build config.
+        Bila CDN tidak bisa dijangkau, `onError` menggantinya dengan denah lokal.
+      */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
         alt="Denah parkir"
-        fill
-        sizes="(min-width: 640px) 288px, 90vw"
         draggable={false}
         loading="eager"
-        className="object-fill select-none"
+        onError={onError}
+        className="absolute inset-0 size-full object-fill select-none"
       />
 
       <svg
