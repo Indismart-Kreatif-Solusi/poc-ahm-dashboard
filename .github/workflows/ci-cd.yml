@@ -56,7 +56,9 @@ jobs:
   detect-changes:
     name: Detect Workspace Changes
     runs-on: [self-hosted, lci-dev-server]
-    needs: security-scan
+    # Sengaja tidak `needs: security-scan`. security-scan bersifat soft-fail,
+    # jadi kegagalannya tidak boleh membuat job ini (dan job CI setelahnya)
+    # ikut ter-skip.
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       frontend: ${{ steps.filter.outputs.frontend }}
