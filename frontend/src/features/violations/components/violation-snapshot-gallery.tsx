@@ -1,6 +1,6 @@
 "use client";
 
-import { Image as ImageIcon, ImageOff } from "lucide-react";
+import { Image as ImageIcon } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -9,6 +9,7 @@ import { DashboardCard } from "@/components/shared/dashboard-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SnapshotDialog } from "@/features/detection-history/components/snapshot-dialog";
 import { useDetections } from "@/features/detection-history/hooks/use-detections";
+import { useSnapshotSrc } from "@/features/detection-history/hooks/use-snapshot-src";
 import type { Detection } from "@/features/detection-history/types";
 import { todayWib } from "@/lib/clock";
 import { formatClockSeconds, formatNumber } from "@/lib/format";
@@ -95,11 +96,10 @@ export function ViolationSnapshotGallery({ zoneId }: ViolationSnapshotGalleryPro
  * Satu thumbnail + keterangan.
  *
  * `thumbnail_url` bisa berupa signed URL yang kedaluwarsa atau gagal dimuat,
- * jadi kegagalan gambar diganti placeholder, bukan dibiarkan jadi ikon rusak.
+ * jadi kegagalan gambar diganti placeholder aset lokal, bukan ikon rusak.
  */
 function SnapshotThumb({ item, onOpen }: { item: Detection; onOpen: () => void }) {
-  const [failed, setFailed] = useState(false);
-  const src = item.thumbnail_url ?? item.snapshot_url;
+  const { src, onError } = useSnapshotSrc(item.thumbnail_url ?? item.snapshot_url);
 
   return (
     <button
@@ -108,19 +108,13 @@ function SnapshotThumb({ item, onOpen }: { item: Detection; onOpen: () => void }
       className="group block w-full min-w-0 text-left focus-visible:outline-none"
     >
       <div className="relative aspect-[16/10] overflow-hidden rounded-lg bg-brand-navy ring-1 ring-foreground/10 transition-shadow group-hover:ring-2 group-hover:ring-brand-ungu/50 group-focus-visible:ring-2 group-focus-visible:ring-brand-ungu/60">
-        {src && !failed ? (
-          // eslint-disable-next-line @next/next/no-img-element -- URL signed dari backend, domain dinamis
-          <img
-            src={src}
-            alt={`Snapshot ${item.event_code}`}
-            className="size-full object-cover"
-            onError={() => setFailed(true)}
-          />
-        ) : (
-          <div className="flex size-full items-center justify-center text-white/50">
-            <ImageOff className="size-5" />
-          </div>
-        )}
+        {/* eslint-disable-next-line @next/next/no-img-element -- URL signed dari backend, domain dinamis */}
+        <img
+          src={src}
+          alt={`Snapshot ${item.event_code}`}
+          className="size-full object-cover"
+          onError={onError}
+        />
       </div>
 
       <p className="mt-2 truncate text-xs font-medium text-foreground">

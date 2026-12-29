@@ -1,7 +1,6 @@
 "use client";
 
 import { ImageOff } from "lucide-react";
-import { useState } from "react";
 
 import {
   Dialog,
@@ -10,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useSnapshotSrc } from "@/features/detection-history/hooks/use-snapshot-src";
 import type { Detection } from "@/features/detection-history/types";
 import { formatDateTimeSeconds } from "@/lib/format";
 
@@ -72,32 +72,25 @@ export function SnapshotDialog({ detection, onClose }: SnapshotDialogProps) {
  * Gambar snapshot.
  *
  * Foto diambil dari path yang disimpan backend (nanti: object MinIO), jadi
- * seluruh isi foto ditampilkan tanpa dipotong. URL-nya bisa kedaluwarsa,
- * karena itu kegagalan muat gambar ditangani di sini, bukan jadi ikon rusak.
+ * seluruh isi foto ditampilkan tanpa dipotong. URL-nya bisa kedaluwarsa atau
+ * belum tersedia di data demo, karena itu kegagalan muat gambar jatuh ke
+ * placeholder aset lokal, bukan ikon rusak.
  */
 function SnapshotImage({ detection }: { detection: Detection }) {
-  const [failed, setFailed] = useState(false);
-  const showImage = Boolean(detection.snapshot_url) && !failed;
-  // Ganti deteksi = coba muat ulang gambar, bukan mewarisi status gagal sebelumnya.
-  const [lastId, setLastId] = useState(detection.id);
-  if (lastId !== detection.id) {
-    setLastId(detection.id);
-    setFailed(false);
-  }
+  const { src, onError, isPlaceholder } = useSnapshotSrc(detection.snapshot_url);
 
   return (
     <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-brand-navy">
-      {showImage ? (
-        // eslint-disable-next-line @next/next/no-img-element -- URL signed dari backend, domain dinamis
-        <img
-          src={detection.snapshot_url ?? ""}
-          alt={`Snapshot ${detection.event_code}`}
-          className="size-full object-contain"
-          onError={() => setFailed(true)}
-        />
-      ) : (
-        <div className="flex size-full flex-col items-center justify-center gap-2 text-white/60">
-          <ImageOff className="size-6" />
+      {/* eslint-disable-next-line @next/next/no-img-element -- URL signed dari backend, domain dinamis */}
+      <img
+        src={src}
+        alt={`Snapshot ${detection.event_code}`}
+        className="size-full object-contain"
+        onError={onError}
+      />
+      {isPlaceholder && (
+        <div className="absolute inset-0 flex items-end justify-center gap-1.5 bg-black/35 pb-3 text-white/80">
+          <ImageOff className="size-3.5" />
           <p className="text-xs">Snapshot tidak tersedia</p>
         </div>
       )}
