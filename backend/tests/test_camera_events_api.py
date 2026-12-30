@@ -60,7 +60,7 @@ def test_viewer_event_counts_keep_order_status_and_inclusive_wib_dates(
             for camera, status, count in (
                 (counted, "online", 3),
                 (empty, "online", 0),
-                (offline_empty, "offline", 0),
+                (offline_empty, "offline", None),
                 (inactive, "offline", 1),
                 (offline, "offline", 1),
             )

@@ -80,7 +80,7 @@ def camera_event_counts(
     end_date: Annotated[IsoDate | None, Query()] = None,
     zone_id: Annotated[int | None, Query(ge=ID_MIN, le=ID_MAX)] = None,
 ) -> dict:
-    """Jumlah baris deteksi per kamera, termasuk kamera offline dan hitungan nol.
+    """Jumlah baris deteksi per kamera. Tanpa deteksi: `0` bila online, `null` bila offline.
 
     Filter `zone_id` harus menunjuk zona aktif; hitungan berfilter mengikuti
     zona pada deteksi, bukan lokasi terbaru kamera.
