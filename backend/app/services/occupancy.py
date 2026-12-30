@@ -1,14 +1,15 @@
 """Read model for the O1–O3 occupancy endpoints.
 
-Occupancy resets every WIB midnight: a zone's current count is the clamped
-net ``IN - OUT`` since 00:00 WIB. Peaks are evaluated per event, not per bucket.
-If the opening balance wins, the peak is reported at the start of the period.
+Occupancy follows the rule in ``people_flow``: zones each count from their own
+quietest point, the area from the one its zones share. The period only selects
+flows and peaks. Peaks are evaluated per instant, not per bucket; if the count
+at the start of the period beats them all, it is reported at that start.
 """
 
 from datetime import UTC, date, datetime, timedelta
 from fractions import Fraction
 
-from sqlalchemy import case, func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from sqlmodel import col
 
@@ -16,7 +17,17 @@ from app.core.time import iso_rfc3339, now_utc, to_wib, wib_day, wib_day_bounds
 from app.models import Camera, Detection, Zone
 from app.services import master
 from app.services.master import camera_status
-from app.services.people_flow import load_bucket_flows
+from app.services.people_flow import (
+    AREA,
+    HOUR,
+    WINDOW,
+    Flow,
+    counts_at,
+    hour_start,
+    load_flows,
+    load_peaks,
+    spans,
+)
 from app.services.periods import Granularity, PeriodName, resolve_period
 
 WARNING_PCT = 85
@@ -26,7 +37,7 @@ _STATUS_LABELS = {"safe": "Aman", "warning": "Waspada", "critical": "Kritis"}
 
 _STRIDES: dict[Granularity, timedelta] = {
     "15m": timedelta(minutes=15),
-    "hour": timedelta(hours=1),
+    "hour": HOUR,
 }
 
 
@@ -62,86 +73,37 @@ def _change_pct(current: int, previous: int | None) -> float | None:
     return round(100 * (current - previous) / previous, 1)
 
 
-def _scan_start(start: datetime) -> datetime:
-    """00:00 WIB on the day the period starts, used to seed daily state."""
-    return wib_day_bounds(wib_day(start))[0]
-
-
-def _floor(value: datetime, day_start: datetime, step: timedelta | None) -> datetime:
-    return day_start if step is None else day_start + (value - day_start) // step * step
-
-
 def current_counts(
     session: Session, *, as_of: datetime, zone_id: int | None = None, floor_id: int | None = None
 ) -> dict[int, int]:
-    """Per-zone clamped net people flow since 00:00 WIB of ``as_of``."""
-    return _clamped_balances(
-        session, start=_scan_start(as_of), end=as_of, zone_id=zone_id, floor_id=floor_id
+    """People inside each active zone just before ``as_of``."""
+    flows = load_flows(
+        session, spans(as_of, as_of), by_zone=True, zone_id=zone_id, floor_id=floor_id
     )
+    return {zone: counts_at(buckets, [as_of])[0] for zone, buckets in flows.items()}
 
 
-def _clamped_balances(
-    session: Session,
-    *,
-    start: datetime,
-    end: datetime,
-    zone_id: int | None = None,
-    floor_id: int | None = None,
-) -> dict[int, int]:
-    if end <= start:
-        return {}
-    delta = func.sum(case((col(Detection.direction) == "IN", 1), else_=-1))
-    active_zone_ids = select(col(Zone.id)).where(col(Zone.is_active).is_(True))
-    if floor_id is not None:
-        active_zone_ids = active_zone_ids.where(col(Zone.floor_id) == floor_id)
-    stmt = (
-        select(col(Detection.zone_id), delta)
-        .where(
-            col(Detection.kind) == "people_flow",
-            col(Detection.detected_at) >= start,
-            col(Detection.detected_at) < end,
-            col(Detection.zone_id).in_(active_zone_ids),
-        )
-        .group_by(col(Detection.zone_id))
-    )
-    if zone_id is not None:
-        stmt = stmt.where(col(Detection.zone_id) == zone_id)
-    return {zone: max(value, 0) for zone, value in session.execute(stmt)}
+def area_count(session: Session, *, as_of: datetime, zone_id: int | None = None) -> int:
+    """People inside the whole scope just before ``as_of``.
+
+    Zones are netted first: people can enter at one gate and leave at another.
+    """
+    flows = load_flows(session, spans(as_of, as_of), by_zone=False, zone_id=zone_id)
+    return counts_at(flows.get(AREA, []), [as_of])[0]
 
 
-def _current_pair(
-    session: Session,
-    *,
-    as_of: datetime,
-    compare_at: datetime,
-    zone_id: int | None = None,
-) -> tuple[dict[int, int], dict[int, int]]:
-    """Current counts at ``as_of`` and ``compare_at`` in one grouped query."""
-    day_start = _scan_start(as_of)
-    delta = case((col(Detection.direction) == "IN", 1), else_=-1)
-    current_sum = func.coalesce(func.sum(delta), 0)
-    previous_sum = func.coalesce(
-        func.sum(delta).filter(col(Detection.detected_at) < compare_at), 0
-    )
-    active_zone_ids = select(col(Zone.id)).where(col(Zone.is_active).is_(True))
-    stmt = (
-        select(col(Detection.zone_id), current_sum, previous_sum)
-        .where(
-            col(Detection.kind) == "people_flow",
-            col(Detection.detected_at) >= day_start,
-            col(Detection.detected_at) < as_of,
-            col(Detection.zone_id).in_(active_zone_ids),
-        )
-        .group_by(col(Detection.zone_id))
-    )
-    if zone_id is not None:
-        stmt = stmt.where(col(Detection.zone_id) == zone_id)
-    current: dict[int, int] = {}
-    previous: dict[int, int] = {}
-    for zone, current_value, previous_value in session.execute(stmt):
-        current[zone] = max(current_value, 0)
-        previous[zone] = max(previous_value, 0)
-    return current, previous
+def _count_before(
+    session: Session, flows: list[Flow], *, as_of: datetime, zone_id: int | None
+) -> int:
+    """``area_count`` at an earlier instant, re-reading only the hour it cuts through."""
+    hour = hour_start(as_of)
+    midnight = wib_day_bounds(wib_day(as_of))[0]
+    cut = load_flows(session, [(midnight, hour, as_of)], by_zone=False, zone_id=zone_id)
+    earlier = [flow for flow in flows if flow.start < hour]
+    # Read on its own, that hour starts from level 0 instead of the running level.
+    level = sum(flow.ins - flow.outs for flow in earlier)
+    last = [flow._replace(low=flow.low + level, high=flow.high + level) for flow in cut.get(AREA, [])]
+    return counts_at(earlier + last, [as_of])[0]
 
 
 def flow_counts(
@@ -168,138 +130,11 @@ def flow_counts(
     return entries, exits
 
 
-def _total_peak_sql(zone_id: int | None) -> str:
-    zone_clause = "\n      AND d.zone_id = :zone_id" if zone_id is not None else ""
-    return f"""
-WITH flow AS (
-    SELECT d.id, d.detected_at, d.zone_id,
-           (d.detected_at AT TIME ZONE 'Asia/Jakarta')::date AS day,
-           CASE d.direction WHEN 'IN' THEN 1 ELSE -1 END AS delta
-    FROM detections d
-    WHERE d.kind = 'people_flow'
-      AND d.detected_at >= :scan_start
-      AND d.detected_at < :end
-      AND d.zone_id IN (SELECT id FROM zones WHERE is_active){zone_clause}
-),
-zoned AS (
-    SELECT *,
-           GREATEST(SUM(delta) OVER (
-               PARTITION BY zone_id, day ORDER BY detected_at, id
-           ), 0) AS running
-    FROM flow
-),
-effective AS (
-    SELECT *,
-           running - LAG(running, 1, 0) OVER (
-               PARTITION BY zone_id, day ORDER BY detected_at, id
-           ) AS eff
-    FROM zoned
-),
-totals AS (
-    SELECT detected_at, id,
-           SUM(eff) OVER (
-               PARTITION BY day ORDER BY detected_at, id
-           ) AS total_running
-    FROM effective
-)
-SELECT total_running, detected_at
-FROM totals
-WHERE detected_at >= :start
-ORDER BY total_running DESC, detected_at ASC, id ASC
-LIMIT 1
-"""
-
-
-def _zone_peak_sql(zone_id: int | None) -> str:
-    zone_clause = "\n      AND d.zone_id = :zone_id" if zone_id is not None else ""
-    return f"""
-WITH flow AS (
-    SELECT d.id, d.detected_at, d.zone_id,
-           (d.detected_at AT TIME ZONE 'Asia/Jakarta')::date AS day,
-           CASE d.direction WHEN 'IN' THEN 1 ELSE -1 END AS delta
-    FROM detections d
-    WHERE d.kind = 'people_flow'
-      AND d.detected_at >= :scan_start
-      AND d.detected_at < :end
-      AND d.zone_id IN (SELECT id FROM zones WHERE is_active){zone_clause}
-),
-zoned AS (
-    SELECT *,
-           GREATEST(SUM(delta) OVER (
-               PARTITION BY zone_id, day ORDER BY detected_at, id
-           ), 0) AS running
-    FROM flow
-),
-ranked AS (
-    SELECT zone_id, running, detected_at, id,
-           ROW_NUMBER() OVER (
-               PARTITION BY zone_id
-               ORDER BY running DESC, detected_at ASC, id ASC
-           ) AS rn
-    FROM zoned
-    WHERE detected_at >= :start
-)
-SELECT zone_id, running, detected_at
-FROM ranked
-WHERE rn = 1
-ORDER BY zone_id
-"""
-
-
-def _total_peak(
-    session: Session,
-    *,
-    start: datetime,
-    end: datetime,
-    zone_id: int | None = None,
-) -> dict | None:
-    if end <= start:
+def _peak(peak: tuple[int, datetime] | None) -> dict | None:
+    if peak is None:
         return None
-    scan_start = _scan_start(start)
-    params: dict[str, datetime | int] = {
-        "scan_start": scan_start,
-        "start": start,
-        "end": end,
-    }
-    if zone_id is not None:
-        params["zone_id"] = zone_id
-    row = session.execute(text(_total_peak_sql(zone_id)), params).first()
-    pre = _clamped_balances(session, start=scan_start, end=start, zone_id=zone_id)
-    pre_total = sum(pre.values())
-    if pre and (row is None or pre_total > row[0]):
-        return {"count": pre_total, "at": to_wib(start).isoformat()}
-    if row is None:
-        return None
-    count, detected_at = row
-    return {"count": int(count), "at": to_wib(detected_at).isoformat()}
-
-
-def _zone_peaks(
-    session: Session,
-    *,
-    start: datetime,
-    end: datetime,
-    zone_id: int | None = None,
-) -> tuple[dict[int, dict], dict[int, int]]:
-    peaks: dict[int, dict] = {}
-    pre: dict[int, int] = {}
-    if end <= start:
-        return peaks, pre
-    scan_start = _scan_start(start)
-    params: dict[str, datetime | int] = {
-        "scan_start": scan_start,
-        "start": start,
-        "end": end,
-    }
-    if zone_id is not None:
-        params["zone_id"] = zone_id
-    rows = session.execute(text(_zone_peak_sql(zone_id)), params).all()
-    peaks = {
-        zone: {"count": count, "at": to_wib(detected_at).isoformat()}
-        for zone, count, detected_at in rows
-    }
-    pre = _clamped_balances(session, start=scan_start, end=start, zone_id=zone_id)
-    return peaks, pre
+    count, reached_at = peak
+    return {"count": count, "at": to_wib(reached_at).isoformat()}
 
 
 def _zone_cameras(session: Session, zone_ids: list[int]) -> dict[int, list[dict]]:
@@ -346,19 +181,26 @@ def _load_zone_rows(
     end: datetime,
     zone_id: int | None,
     with_details: bool,
-    current: dict[int, int] | None = None,
+    total_current: int | None = None,
 ) -> tuple[list[dict], dict]:
     zone_list = master.list_zones(session)
     if zone_id is not None:
         zone_list = [zone for zone in zone_list if zone.id == zone_id]
-    if current is None:
+    flows = None
+    if with_details and end == as_of:
+        flows = load_flows(session, spans(start, end), by_zone=True, zone_id=zone_id)
+        current = {zone: counts_at(buckets, [as_of])[0] for zone, buckets in flows.items()}
+    else:
         current = current_counts(session, as_of=as_of, zone_id=zone_id)
+    if total_current is None:
+        total_current = area_count(session, as_of=as_of, zone_id=zone_id)
     cameras: dict[int, list[dict]] = {}
-    peaks: dict[int, dict] = {}
-    pre: dict[int, int] = {}
+    peaks: dict[int, tuple[int, datetime]] = {}
     if with_details:
         cameras = _zone_cameras(session, [zone.id for zone in zone_list if zone.id is not None])
-        peaks, pre = _zone_peaks(session, start=start, end=end, zone_id=zone_id)
+        peaks = load_peaks(
+            session, start=start, end=end, by_zone=True, zone_id=zone_id, flows_by_scope=flows
+        )
 
     rows = []
     for zone in zone_list:
@@ -367,10 +209,6 @@ def _load_zone_rows(
         value = current.get(zone_pk, 0)
         utilization = utilization_pct(value, zone.capacity)
         status = occupancy_status(utilization)
-        peak = peaks.get(zone_pk)
-        pre_count = pre.get(zone_pk)
-        if pre_count is not None and (peak is None or pre_count > peak["count"]):
-            peak = {"count": pre_count, "at": to_wib(start).isoformat()}
         rows.append(
             {
                 "zone": master.zone_ref(zone),
@@ -380,15 +218,15 @@ def _load_zone_rows(
                 "share_of_total_pct": 0.0,
                 "status": status,
                 "status_label": status_label(status),
-                "peak": peak,
+                "peak": _peak(peaks.get(zone_pk)),
                 "cameras": cameras.get(zone_pk, []),
             }
         )
 
-    total_current = sum(row["current_count"] for row in rows)
     total_capacity = sum(row["capacity"] for row in rows)
     if with_details:
-        shares = _shares([row["current_count"] for row in rows], total_current)
+        counts = [row["current_count"] for row in rows]
+        shares = _shares(counts, sum(counts))
         for row, share in zip(rows, shares, strict=True):
             row["share_of_total_pct"] = share
 
@@ -420,15 +258,18 @@ def summary(
         as_of=now,
         clamp_end_to_as_of=True,
     )
-    compare_at = now - timedelta(minutes=15)
-    previous_total = None
-    if compare_at >= _scan_start(now):
-        current, previous = _current_pair(
-            session, as_of=now, compare_at=compare_at, zone_id=zone_id
+    earlier = now - timedelta(minutes=15)
+    flows = None
+    total_current = None
+    if resolved.end == now:
+        flows = load_flows(
+            session, spans(min(resolved.start, earlier), now), by_zone=False, zone_id=zone_id
         )
-        previous_total = sum(previous.values())
+        area = flows.get(AREA, [])
+        total_current = counts_at(area, [now])[0]
+        previous_total = _count_before(session, area, as_of=earlier, zone_id=zone_id)
     else:
-        current = current_counts(session, as_of=now, zone_id=zone_id)
+        previous_total = area_count(session, as_of=earlier, zone_id=zone_id)
     rows, meta = _load_zone_rows(
         session,
         as_of=now,
@@ -436,7 +277,7 @@ def summary(
         end=resolved.end,
         zone_id=zone_id,
         with_details=False,
-        current=current,
+        total_current=total_current,
     )
 
     current_total = meta["total_current"]
@@ -455,11 +296,9 @@ def summary(
             zone_id=zone_id,
         )
 
-    peak = _total_peak(
-        session,
-        start=resolved.start,
-        end=resolved.end,
-        zone_id=zone_id,
+    peaks = load_peaks(
+        session, start=resolved.start, end=resolved.end, by_zone=False, zone_id=zone_id,
+        flows_by_scope=flows,
     )
 
     highest = (
@@ -489,7 +328,7 @@ def summary(
         "capacity": capacity,
         "utilization_pct": utilization,
         "change_15m_pct": _change_pct(current_total, previous_total),
-        "peak": peak,
+        "peak": _peak(peaks.get(AREA)),
         "highest_zone": highest,
         "entries": {
             "count": entries,
@@ -547,60 +386,49 @@ def _series(
     zone_id: int | None = None,
     include_midnight: bool = False,
 ) -> dict:
+    """Dense buckets from ``start``, which is a WIB midnight."""
     end = end.astimezone(UTC)
-    day = wib_day(start)
-    scan_start, day_end = wib_day_bounds(day)
     step = _STRIDES.get(granularity)
-    first = _floor(start, scan_start, step)
+    flows = load_flows(
+        session, spans(start, end), by_zone=False, step=step or HOUR, zone_id=zone_id
+    ).get(AREA, [])
 
-    # One UTC grid per Jakarta date, shared by SQL and the dense series.
-    day_start = scan_start
-    day_ranges = []
-    while day_start < end:
-        day_ranges.append((day_start, day_end))
-        if day_end >= end:
-            break
+    # One UTC grid per Jakarta date, shared with the flow buckets.
+    buckets = []
+    day, day_end = wib_day(start), start
+    while day_end < end:
+        opens, day_end = wib_day_bounds(day)
+        limit = min(day_end, end)
+        while opens < limit:
+            closes = min(opens + step, limit) if step else limit
+            buckets.append((opens, closes))
+            opens = closes
         day += timedelta(days=1)
-        day_start, day_end = wib_day_bounds(day)
-
-    flows = load_bucket_flows(
-        session, day_ranges=day_ranges, end=end, step=step, zone_id=zone_id
-    )
 
     series = []
-    for day_start, day_end in day_ranges:
-        net: dict[int, int] = {}
-        stride = day_end - day_start if step is None else step
-        bucket = day_start
-        limit = min(day_end, end)
-        while bucket < limit:
-            ins_total = outs_total = 0
-            bucket_flows = flows.get(bucket)
-            if bucket_flows:
-                for zone, (ins, outs) in bucket_flows.items():
-                    net[zone] = net.get(zone, 0) + ins - outs
-                    ins_total += ins
-                    outs_total += outs
-            if bucket >= first:
-                series.append(
-                    {
-                        "bucket_start": iso_rfc3339(to_wib(bucket)),
-                        "in": ins_total,
-                        "out": outs_total,
-                        "occupancy": sum(max(value, 0) for value in net.values()),
-                    }
-                )
-            bucket += stride
+    counts = counts_at(flows, [closes for _, closes in buckets])
+    inside_period = iter([flow for flow in flows if flow.start >= start])
+    flow = next(inside_period, None)
+    for (opens, closes), count in zip(buckets, counts, strict=True):
+        ins = outs = 0
+        while flow is not None and flow.start < closes:
+            ins += flow.ins
+            outs += flow.outs
+            flow = next(inside_period, None)
+        series.append(
+            {"bucket_start": iso_rfc3339(to_wib(opens)), "in": ins, "out": outs, "occupancy": count}
+        )
 
     if include_midnight or not series:
         cutoff = min(end, as_of)
-        fallback_bucket = _floor(cutoff, _scan_start(cutoff), step)
+        midnight = wib_day_bounds(wib_day(cutoff))[0]
+        stride = step or WINDOW
         series.append(
             {
-                "bucket_start": iso_rfc3339(to_wib(fallback_bucket)),
+                "bucket_start": iso_rfc3339(to_wib(midnight + (cutoff - midnight) // stride * stride)),
                 "in": 0,
                 "out": 0,
-                "occupancy": 0,
+                "occupancy": area_count(session, as_of=cutoff, zone_id=zone_id),
             }
         )
     return {

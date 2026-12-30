@@ -1,8 +1,10 @@
-from collections import defaultdict
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from fractions import Fraction
+from itertools import accumulate, chain, islice, pairwise
+from operator import itemgetter
+from typing import NamedTuple
 
 from sqlalchemy.orm import Session
 
@@ -10,24 +12,40 @@ from app.config import settings
 from app.core.errors import AppError
 from app.core.time import iso_rfc3339, now_utc, to_wib, wib_day, wib_day_bounds
 from app.models import Zone
-from app.services import master
+from app.services import master, occupancy
 from app.services.occupancy import (
     CRITICAL_PCT,
     occupancy_status,
     status_label,
     utilization_pct,
 )
-from app.services.people_flow import load_bucket_flows
+from app.services.people_flow import (
+    AREA,
+    HOUR,
+    PROBED_DAYS,
+    WINDOW,
+    Flow,
+    Span,
+    counts_and_highs,
+    load_flows,
+    recording_since,
+    spans,
+)
 
-_HOUR = timedelta(hours=1)
 _WEEKLY_OFFSETS = (7, 14, 21, 28)
 _DAILY_OFFSETS = range(1, 8)
+_QUARTER = timedelta(minutes=15)
+_PER_HOUR = HOUR // _QUARTER
 
 
 @dataclass(frozen=True)
 class ForecastDay:
+    """``line[i]`` is the count at the end of the hour that starts at ``buckets[i]``."""
+
     buckets: tuple[datetime, ...]
-    by_zone: dict[int, tuple[int, ...]]
+    line: tuple[int, ...] | None  # whole scope, netted across its zones
+    peak: tuple[int, datetime] | None  # the scope's highest quarter, and its start
+    zone_peaks: dict[int, tuple[int, datetime]]
 
 
 def _lookback_days(day: date, offsets: Iterable[int]) -> Iterator[date]:
@@ -35,11 +53,11 @@ def _lookback_days(day: date, offsets: Iterable[int]) -> Iterator[date]:
         yield day - timedelta(days=offset)
 
 
-def _hourly_buckets(start: datetime, end: datetime) -> Iterator[datetime]:
-    """Stride in UTC from the WIB day's start, keeping a partial final bucket."""
+def _quarters(start: datetime, end: datetime) -> Iterator[datetime]:
+    """Stride in UTC from the WIB day's start, keeping a partial final quarter."""
     while start < end:
         yield start
-        start += _HOUR
+        start += _QUARTER
 
 
 def _wib_slot(bucket: datetime) -> tuple[int, int, int, int]:
@@ -47,74 +65,112 @@ def _wib_slot(bucket: datetime) -> tuple[int, int, int, int]:
     return local.hour, local.minute, local.second, local.fold
 
 
-def _apply_flows(net: dict[int, int], counts: Mapping[int, tuple[int, int]]) -> None:
-    """Keep raw balances; clamp only when reading an occupancy snapshot."""
-    for zone, (ins, outs) in counts.items():
-        net[zone] = net.get(zone, 0) + ins - outs
+def _sample_days(day: date, usable: Collection[date]) -> list[date]:
+    """Four matching weekdays, or the usable days among the last seven."""
+    weekly = [d for d in _lookback_days(day, _WEEKLY_OFFSETS) if d in usable]
+    if len(weekly) == len(_WEEKLY_OFFSETS):
+        return weekly
+    return [d for d in _lookback_days(day, _DAILY_OFFSETS) if d in usable]
 
 
-def forecast_profile(
-    day: date, history: Mapping[date, tuple[int, ...]]
-) -> tuple[int, ...] | None:
-    """Average complete, target-aligned snapshots for one zone."""
-    samples = [history[d] for d in _lookback_days(day, _WEEKLY_OFFSETS) if d in history]
-    if len(samples) != len(_WEEKLY_OFFSETS):
-        samples = [history[d] for d in _lookback_days(day, _DAILY_OFFSETS) if d in history]
-    if not samples:
-        return None
-    return tuple(round(Fraction(sum(values), len(samples))) for values in zip(*samples, strict=True))
+def _means(samples: Collection[tuple[int, ...]]) -> list[Fraction]:
+    return [Fraction(sum(values), len(samples)) for values in zip(*samples, strict=True)]
+
+
+def _highest(counts: Iterable[int], quarters: tuple[datetime, ...]) -> tuple[int, datetime]:
+    return max(zip(counts, quarters, strict=True), key=itemgetter(0))  # the earliest of a tie
+
+
+class _History(NamedTuple):
+    """Each sample day by quarter; a day without flow counts too."""
+
+    counts: list[tuple[int, ...]]  # people inside at the quarter's end
+    highs: list[tuple[int, ...]]  # most people inside during the quarter
+    nets: list[tuple[int, ...]]  # IN - OUT from that day's midnight to the quarter's end
+
+
+def _history(flows: list[Flow], days: list[tuple[datetime, ...]]) -> _History:
+    """Each of the ascending ``days`` holds its quarter starts, then its end."""
+    readings = iter(counts_and_highs(flows, chain.from_iterable(days)))
+    net_flow = {flow.start: flow.ins - flow.outs for flow in flows}
+    history = _History([], [], [])
+    for *quarters, _ in days:
+        next(readings)  # midnight: its count opens the first quarter, its high is another day's
+        counts, highs = zip(*islice(readings, len(quarters)), strict=True)
+        history.counts.append(counts)
+        history.highs.append(highs)
+        history.nets.append(tuple(accumulate(net_flow.get(start, 0) for start in quarters)))
+    return history
+
+
+def _ranges(days: Iterable[date]) -> list[Span]:
+    runs: list[tuple[datetime, datetime]] = []  # neighbouring days, read as one range
+    for start, end in map(wib_day_bounds, sorted(days)):
+        if runs and start - runs[-1][1] <= WINDOW:
+            runs[-1] = (runs[-1][0], end)
+        else:
+            runs.append((start, end))
+    return [span for run in runs for span in spans(*run)]
 
 
 def load_forecast(session: Session, *, day: date, zone_id: int | None = None) -> ForecastDay:
-    start, end = wib_day_bounds(day)
-    buckets = tuple(_hourly_buckets(start, end))
-    target_slots = tuple(map(_wib_slot, buckets))
-    sample_days = sorted({
-        *_lookback_days(day, _WEEKLY_OFFSETS),
-        *_lookback_days(day, _DAILY_OFFSETS),
-    })
-    ranges = [wib_day_bounds(sample_day) for sample_day in sample_days]
-    flows = load_bucket_flows(session, day_ranges=ranges, end=start, step=_HOUR, zone_id=zone_id)
+    quarters = tuple(_quarters(*wib_day_bounds(day)))
+    buckets = quarters[::_PER_HOUR]
+    target_slots = tuple(map(_wib_slot, quarters))
+    aligned: dict[date, tuple[datetime, ...]] = {}  # quarter starts, then the day's end
+    for sample_day in {*_lookback_days(day, _WEEKLY_OFFSETS), *_lookback_days(day, _DAILY_OFFSETS)}:
+        start, end = wib_day_bounds(sample_day)
+        sample = tuple(_quarters(start, end))
+        if tuple(map(_wib_slot, sample)) == target_slots:
+            aligned[sample_day] = (*sample, end)
 
-    histories: defaultdict[int, dict[date, tuple[int, ...]]] = defaultdict(dict)
-    for sample_day, (sample_start, sample_end) in zip(sample_days, ranges, strict=True):
-        sample_buckets = tuple(_hourly_buckets(sample_start, sample_end))
-        if len(sample_buckets) != len(buckets) or any(
-            _wib_slot(bucket) != slot
-            for bucket, slot in zip(sample_buckets, target_slots, strict=True)
-        ):
-            continue
+    since = recording_since(session, day, zone_id=zone_id)
+    samples: dict[int, list[date]] = {}
+    for zone, start_day in since.items():
+        if days := _sample_days(day, [d for d in aligned if d >= start_day]):
+            samples[zone] = sorted(days)
+    if not samples:
+        return ForecastDay(buckets, None, None, {})
 
-        net: dict[int, int] = {}
-        profiles: dict[int, list[int]] = {}
-        for index, bucket in enumerate(sample_buckets):
-            for zone, balance in net.items():
-                profiles[zone][index] = max(0, balance)
-            if counts := flows.get(bucket):
-                for zone in counts:
-                    if zone not in net:
-                        profiles[zone] = [0] * len(buckets)
-                _apply_flows(net, counts)
-        for zone, snapshots in profiles.items():
-            histories[zone][sample_day] = tuple(snapshots)
-
-    by_zone = {
-        zone: profile
-        for zone, history in histories.items()
-        if (profile := forecast_profile(day, history)) is not None
+    flows = load_flows(
+        session, _ranges(set().union(*samples.values())), by_zone=True, step=_QUARTER, zone_id=zone_id,
+    )
+    zones = {
+        zone: _history(flows.get(zone, []), [aligned[d] for d in days])
+        for zone, days in samples.items()
     }
-    return ForecastDay(buckets, by_zone)
 
-
-def total_profile(forecast: ForecastDay, zone_ids: Collection[int]) -> tuple[int, ...] | None:
-    """Sum simultaneous snapshots only for complete, non-empty coverage."""
-    profiles = []
-    for zone in zone_ids:
-        profile = forecast.by_zone.get(zone)
-        if profile is None:
-            return None
-        profiles.append(profile)
-    return tuple(map(sum, zip(*profiles, strict=True))) if profiles else None
+    # Start from the area's own mean on the newest zone's sample days, when all zones were
+    # recording. Then swap its net flow for the sum of the zones' means, each over its own
+    # sample days, so a new camera counts in full.
+    # Zones that never recorded before the target day have no crossings in that range.
+    shared = samples[max(samples, key=since.__getitem__)]
+    area_flows = load_flows(session, _ranges(shared), by_zone=False, step=_QUARTER, zone_id=zone_id)
+    area = _history(area_flows.get(AREA, []), [aligned[d] for d in shared])
+    extra = [
+        sum(nets) - own
+        for own, *nets in zip(
+            _means(area.nets), *(_means(history.nets) for history in zones.values()), strict=True
+        )
+    ]
+    totals = [max(round(mean + more), 0) for mean, more in zip(_means(area.counts), extra, strict=True)]
+    zone_highs = {zone: _means(history.highs) for zone, history in zones.items()}
+    # Zones with other sample days could count a crowd twice: a high can come before or after
+    # people leave within its quarter, so take the smaller swap of the quarter's two ends, and
+    # the area never holds more than its zones together.
+    highs = [
+        max(total, round(min(mean + min(swaps), cap)))
+        for total, mean, swaps, cap in zip(
+            totals, _means(area.highs), pairwise([0, *extra]),
+            map(sum, zip(*zone_highs.values(), strict=True)), strict=True,
+        )
+    ]
+    return ForecastDay(
+        buckets,
+        tuple(totals[i : i + _PER_HOUR][-1] for i in range(0, len(totals), _PER_HOUR)),
+        _highest(highs, quarters),
+        {zone: _highest(map(round, means), quarters) for zone, means in zone_highs.items()},
+    )
 
 
 def _invalid_day(message: str) -> AppError:
@@ -127,7 +183,7 @@ def _target_day(day: date | None, now: datetime) -> tuple[date, tuple[datetime, 
     if day > today:
         raise _invalid_day("Tanggal tidak boleh setelah hari ini")
     try:
-        wib_day_bounds(day - timedelta(days=_WEEKLY_OFFSETS[-1]))
+        wib_day_bounds(day - timedelta(days=PROBED_DAYS))
         return day, wib_day_bounds(day)
     except OverflowError as exc:
         raise _invalid_day("Tanggal di luar rentang prediksi") from exc
@@ -138,9 +194,8 @@ def _zone_scope(session: Session, zone_id: int | None = None) -> dict[int, Zone]
     return {zone.id: zone for zone in active if zone.id is not None}
 
 
-def _peak(buckets: tuple[datetime, ...], profile: tuple[int, ...]) -> dict:
-    index = max(range(len(profile)), key=profile.__getitem__)
-    return {"count": profile[index], "at": iso_rfc3339(to_wib(buckets[index]))}
+def _peak(count: int, at: datetime) -> dict:
+    return {"count": count, "at": iso_rfc3339(to_wib(at))}
 
 
 def summary(
@@ -154,17 +209,16 @@ def summary(
     day, _ = _target_day(day, now)
     scope = _zone_scope(session, zone_id)
     capacity = sum(zone.capacity for zone in scope.values())
-    forecast = load_forecast(session, day=day, zone_id=zone_id) if scope else ForecastDay((), {})
-    total = total_profile(forecast, scope)
-    peak = _peak(forecast.buckets, total) if total is not None else None
+    forecast = load_forecast(session, day=day, zone_id=zone_id)
+    peak = _peak(*forecast.peak) if forecast.peak is not None else None
     if peak is not None:
         peak["utilization_pct"] = utilization_pct(peak["count"], capacity)
 
     critical = []
     for zone_pk, zone in scope.items():
-        profile = forecast.by_zone.get(zone_pk)
-        if profile is not None:
-            utilization = utilization_pct(max(profile), zone.capacity)
+        zone_peak = forecast.zone_peaks.get(zone_pk)
+        if zone_peak is not None:
+            utilization = utilization_pct(zone_peak[0], zone.capacity)
             if utilization >= CRITICAL_PCT:
                 critical.append({
                     "id": zone_pk, "name": zone.name, "predicted_utilization_pct": utilization,
@@ -177,7 +231,7 @@ def summary(
             "threshold_pct": CRITICAL_PCT,
             "count": len(critical),
             "total_zones": len(scope),
-            "forecasted_zones": len(forecast.by_zone),
+            "forecasted_zones": len(forecast.zone_peaks),
             "zones": critical,
         },
         "model_version": "v1.0",
@@ -193,43 +247,31 @@ def timeseries(
     as_of: datetime | None = None,
 ) -> dict:
     now = as_of or now_utc()
-    day, (start, end) = _target_day(day, now)
-    cutoff = min(now, end)
+    day, (_, end) = _target_day(day, now)
     scope = _zone_scope(session, zone_id)
-    forecast = (
-        load_forecast(session, day=day, zone_id=zone_id)
-        if scope
-        else ForecastDay(tuple(_hourly_buckets(start, end)), {})
-    )
-    total = total_profile(forecast, scope)
-    flows = (
-        load_bucket_flows(
-            session, day_ranges=[(start, end)], end=cutoff, step=_HOUR, zone_id=zone_id,
-        )
-        if scope and cutoff > start
-        else {}
-    )
+    forecast = load_forecast(session, day=day, zone_id=zone_id)
+    actuals = [
+        point["occupancy"]
+        for point in occupancy.timeseries(
+            session, period="custom", start_date=day, end_date=day, zone_id=zone_id,
+            granularity="hour", as_of=now,
+        )["series"]
+    ]
 
     band = settings.predictions_band_pct
-    net: dict[int, int] = {}
-    actual = 0
     series = []
     for index, bucket in enumerate(forecast.buckets):
-        predicted = total[index] if total is not None else None
+        predicted = forecast.line[index] if forecast.line is not None else None
         series.append({
             "bucket_start": iso_rfc3339(to_wib(bucket)),
-            "actual": actual if bucket <= cutoff else None,
+            "actual": actuals[index] if index < len(actuals) else None,
             "predicted": predicted,
             "lower": round(Fraction(predicted * (100 - band), 100)) if predicted is not None else None,
             "upper": round(Fraction(predicted * (100 + band), 100)) if predicted is not None else None,
         })
-        # Render the start-of-hour snapshot before applying that hour's events.
-        if counts := flows.get(bucket):
-            _apply_flows(net, counts)
-            actual = sum(max(0, balance) for balance in net.values())
     return {
         "capacity": sum(zone.capacity for zone in scope.values()),
-        "now": {"at": iso_rfc3339(to_wib(now), timespec="auto"), "actual": actual} if now < end else None,
+        "now": {"at": iso_rfc3339(to_wib(now), timespec="auto"), "actual": actuals[-1]} if now < end else None,
         "band_pct": band,
         "series": series,
     }
@@ -242,30 +284,22 @@ def zones(
     as_of: datetime | None = None,
 ) -> list[dict]:
     now = as_of or now_utc()
-    day, (start, end) = _target_day(day, now)
+    day, (_, end) = _target_day(day, now)
     scope = _zone_scope(session)
-    if not scope:
-        return []
     forecast = load_forecast(session, day=day)
 
-    cutoff = min(now, end)
-    counts = (
-        load_bucket_flows(session, day_ranges=[(start, end)], end=cutoff, step=None).get(start, {})
-        if cutoff > start
-        else {}
-    )
+    counts = occupancy.current_counts(session, as_of=min(now, end))
 
     rows = []
     for zone_pk, zone in scope.items():
-        ins, outs = counts.get(zone_pk, (0, 0))
-        profile = forecast.by_zone.get(zone_pk)
-        peak = _peak(forecast.buckets, profile) if profile is not None else None
+        zone_peak = forecast.zone_peaks.get(zone_pk)
+        peak = _peak(*zone_peak) if zone_peak is not None else None
         utilization = utilization_pct(peak["count"], zone.capacity) if peak is not None else None
         status = occupancy_status(utilization) if utilization is not None else None
         rows.append({
             "zone": {"id": zone_pk, "name": zone.name, "type": zone.type},
             "capacity": zone.capacity,
-            "current_count": max(0, ins - outs),
+            "current_count": counts.get(zone_pk, 0),
             "predicted_peak": peak,
             "predicted_utilization_pct": utilization,
             "status": status,

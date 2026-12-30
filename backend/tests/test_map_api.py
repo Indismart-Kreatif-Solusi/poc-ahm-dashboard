@@ -219,7 +219,7 @@ def test_live_counts_and_boundaries_match_o2(
             ),
             {"t": MIDNIGHT, "z": z.id, "c": cam.id, "n": n},
         )
-        detection_factory(z, cam, detected_at=MIDNIGHT - timedelta(microseconds=1))
+        detection_factory(z, cam, detected_at=MIDNIGHT - timedelta(days=1, microseconds=1))
         detection_factory(z, cam, detected_at=NOW)
         detection_factory(
             z,

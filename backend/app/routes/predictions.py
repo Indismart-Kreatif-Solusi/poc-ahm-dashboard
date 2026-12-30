@@ -38,9 +38,12 @@ def predictions_summary(
     """Ringkasan untuk tanggal WIB (default hari ini; tanggal mendatang ditolak).
 
     Tanpa `zone_id`, cakup semua zona aktif. `predicted_peak` bernilai `null`
-    jika tidak semua zona dalam cakupan memiliki prediksi atau jika cakupannya kosong.
+    hanya jika tidak ada zona dalam cakupan yang pernah mencatat arus sebelum
+    tanggal itu; zona yang belum pernah mencatat tidak mengosongkan prediksi total.
     `zones_over_threshold.zones` hanya memuat zona yang memiliki prediksi dan
-    mencapai ambang; daftar ini dapat kosong.
+    mencapai ambang; daftar ini dapat kosong. Puncak dihitung per 15 menit,
+    sehingga bisa lebih tinggi dari titik per jam di grafik; `at` adalah awal
+    15 menit itu.
     """
     return ok(predictions.summary(session, day=date, zone_id=zone_id))
 
@@ -64,9 +67,11 @@ def predictions_timeseries(
     """Grafik okupansi per jam untuk tanggal WIB (default hari ini; tanggal mendatang ditolak).
 
     Hanya `granularity=hour` yang didukung. Tanpa `zone_id`, cakup semua zona aktif.
-    `actual` adalah okupansi pada awal bucket dan bernilai `null` untuk bucket
-    mendatang. `predicted`, `lower`, dan `upper` bernilai `null` bila prediksi
-    untuk seluruh cakupan tidak tersedia. `now` bernilai `null` untuk tanggal lampau.
+    `actual` dan `predicted` adalah isi pada akhir jam; untuk jam berjalan, `actual`
+    adalah isi saat request. `actual` bernilai `null` untuk jam yang belum mulai.
+    `predicted`, `lower`, dan `upper` bernilai `null` bila tidak ada zona
+    dalam cakupan yang pernah mencatat arus sebelum tanggal itu. `now` bernilai
+    `null` untuk tanggal lampau.
     """
     return ok(predictions.timeseries(session, day=date, zone_id=zone_id))
 
@@ -89,6 +94,7 @@ def predictions_zones(
     Tanggal menggunakan WIB (default hari ini; tanggal mendatang ditolak).
     `current_count` dihitung untuk tanggal tersebut. Jika prediksi zona tidak
     tersedia, `predicted_peak`, `predicted_utilization_pct`, `status`, dan
-    `status_label` bernilai `null`.
+    `status_label` bernilai `null`. Puncak dihitung per 15 menit; `at` adalah
+    awal 15 menit itu.
     """
     return ok(predictions.zones(session, day=date))
