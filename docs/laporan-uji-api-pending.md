@@ -6,6 +6,12 @@
 > **Lingkungan:** lokal Windows — PostgreSQL 17 (native), backend FastAPI (port 8001), frontend Next.js 16.4.6 (port 3000)
 > **Tujuan:** memastikan 6 endpoint Pelanggaran & Prediksi yang masih tertahan di PR benar-benar sesuai kontrak, lalu menyambungkannya ke frontend tanpa merusak halaman yang sudah jalan.
 
+> **Catatan 29 Desember 2026:** laporan ini adalah arsip uji 10 Des, jadi angka dan status di dalamnya sengaja dibiarkan apa adanya. Sejak itu PR backend sudah di-merge ke `develop` dan sisa integrasi selesai:
+> - `/map` (PR #87), `/detections` (PR #93), dan `/detections/export` (PR #92) **sudah ada di backend dan dipakai frontend** — jadi semua sebutan "masih mock" untuk ketiganya di laporan ini tidak berlaku lagi.
+> - `todayWib()` sudah memakai tanggal nyata dan header memakai jam browser (`useNow`), bukan lagi "16 Nov 2026 · 16:35 WIB".
+> - `GET /app-shell` dihapus dari kontrak, `GET /cameras/{id}/stream` (C5) dan `GET /detections/{id}` (D2) dibatalkan mentor.
+> - Kondisi terkini ada di [`audit-integrasi-frontend.md`](./audit-integrasi-frontend.md): **18 endpoint nyata, 0 mock**.
+
 ---
 
 ## 1. Ringkasan
@@ -308,6 +314,8 @@ Selama pengujian, donut "Okupansi per Zona" menampilkan `Ramp Masuk 100,0%` dan 
 
 Hal yang sama berlaku untuk kartu **"Peta Area — Kepadatan"** di Dashboard: angkanya (Area Tengah 92%, Ramp Masuk 87%) masih **mock**, karena `/map` belum ada di backend. Jadi dua kartu yang bersebelahan bisa terlihat tidak sinkron — satu dari API, satu dari mock. Ini akan selesai setelah `/map` tersedia.
 
+> **29 Des 2026:** `/map` sudah tersedia di backend (PR #87) dan sudah dipakai frontend, jadi kartu Peta Area kini memakai angka asli. Ketidaksinkronan antar kartu di atas sudah tidak terjadi.
+
 ---
 
 ## 8. Bukti uji end-to-end
@@ -366,8 +374,16 @@ Halaman lain diuji ulang sebagai regresi: **Dashboard, Okupansi, Live View, Peta
 ## 9. Keterbatasan yang masih terlihat
 
 1. **Timestamp header masih mock.** Header semua halaman menampilkan "Senin, 16 Nov 2026 · 16:35 WIB" karena `lib/clock.ts` membekukan waktu selama `USE_MOCK=true`, sementara data Pelanggaran/Prediksi sudah asli (10 Des 2026). Akan selesai sendiri setelah `/app-shell` ada dan `USE_MOCK=false`. Selama pengujian ini sengaja dibiarkan agar halaman yang masih mock tetap konsisten.
+
+   > **29 Des 2026:** sudah selesai. `todayWib()` memakai jam sekarang, `MOCK_NOW`/`referenceNow()` dihapus, dan jam header memakai `useNow()` (jam browser). `/app-shell` dihapus dari kontrak — identitas app jadi konstanta lokal `APP_SHELL`.
+
 2. **Endpoint lain masih mock.** `/map`, `/detections`, `/app-shell`, `/cameras/{id}/stream` belum ada di backend mana pun, jadi Peta Area, Riwayat Deteksi, dan snapshot pelanggaran masih memakai data mock. Badge menu "Pelanggaran" **tidak lagi** mock — angkanya dari V1 (lihat 7.2a).
+
+   > **29 Des 2026:** `/map` dan `/detections` (serta `/detections/export`) sudah ada di backend dan dipakai frontend. `/app-shell` dihapus dari kontrak; `/cameras/{id}/stream` (C5) dan `/detections/{id}` (D2) dibatalkan mentor — Live View kini slot kosong dan dialog snapshot memakai item D1. **Tidak ada lagi endpoint yang mock.**
+
 3. **Galeri snapshot Pelanggaran kosong.** Endpoint snapshot belum ada; backend hanya menyimpan `description`.
+
+   > **29 Des 2026:** galeri kini terisi dari `/detections?type=safe_zone_violation&has_snapshot=true`. Yang masih kosong hanya gambarnya, karena `thumbnail_url` di data uji menunjuk host placeholder (`poc-ahm.example.com`) sehingga jatuh ke ikon placeholder.
 4. **Backend pending harus jalan di port 8001.** Kalau diarahkan ke 8000 (`develop`), keenam endpoint 404 dan halaman akan error — bukan fallback ke mock, karena path-nya sudah masuk `INTEGRATED_PATH_PATTERNS`.
 5. **Belum ada tes otomatis.** Verifikasi masih manual + skrip E2E sementara di luar repo. Kalau endpoint ini segera merge, layak ditambah smoke test di CI.
 
@@ -426,3 +442,5 @@ Konsekuensi yang sudah diketahui: dengan `.env.local` menunjuk `develop`, halama
 - `POST /auth/refresh` belum dipakai frontend. Auto-logout dipilih dulu karena paling sederhana; kalau nanti perlu sesi panjang tanpa login ulang, alur refresh bisa ditambahkan di titik yang sama.
 - Environment uji sudah dibongkar (lihat bagian 10): port 8001 mati, schema `ahm_pending` dihapus, worktree `ahm-backend-pending` dihapus, `.env.local` kembali ke `http://localhost:8000/api/v1`. Selama PR backend belum masuk, Pelanggaran & Prediksi akan 404 di lokal.
 - Audit integrasi lengkap ada di [`audit-integrasi-frontend.md`](./audit-integrasi-frontend.md): 15 endpoint sudah nyata, 5 masih mock karena backend belum punya kodenya, 1 field kontrak yang tadinya diabaikan (`forecasted_zones`) sudah diperbaiki, dan 1 bug tertunda (`todayWib()` masih membekukan tanggal 16 Nov 2026) perlu diselesaikan bersamaan dengan integrasi `/detections`.
+
+> **29 Des 2026:** angka di atas sudah usang. Audit terbaru menyebut **18 endpoint nyata, 0 mock**; `todayWib()` sudah diperbaiki; ditambah dua bug yang muncul setelah data asli dipakai (ekspor CSV kena batas `per_page` 100, dan `floor_plan.image_url` mematahkan `next/image`). Lihat bagian 2.3, 6.2, dan 6.3 di dokumen audit.

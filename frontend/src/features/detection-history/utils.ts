@@ -31,7 +31,16 @@ export function toCsv(rows: Detection[]) {
 
 /** Unduh teks sebagai file. BOM dipakai agar Excel membaca UTF-8 dengan benar. */
 export function downloadCsv(filename: string, content: string) {
-  const blob = new Blob([`\uFEFF${content}`], { type: "text/csv;charset=utf-8;" });
+  downloadBlobFile(filename, csvBlob(content));
+}
+
+/** Bungkus CSV jadi Blob. BOM dipakai agar Excel membaca UTF-8 dengan benar. */
+export function csvBlob(content: string) {
+  return new Blob([`\uFEFF${content}`], { type: "text/csv;charset=utf-8;" });
+}
+
+/** Unduh blob apa adanya, dipakai untuk CSV yang sudah disiapkan server. */
+export function downloadBlobFile(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
 

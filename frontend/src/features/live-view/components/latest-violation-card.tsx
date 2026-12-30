@@ -7,6 +7,7 @@ import { DashboardCard } from "@/components/shared/dashboard-card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDetections } from "@/features/detection-history/hooks/use-detections";
+import { useSnapshotSrc } from "@/features/detection-history/hooks/use-snapshot-src";
 import type { Detection } from "@/features/detection-history/types";
 import { useNow } from "@/features/live-view/hooks/use-now";
 import { formatRelative } from "@/features/live-view/utils";
@@ -32,6 +33,9 @@ export function LatestViolationCard({ zoneId, onOpenSnapshot }: LatestViolationC
   const zoneOccupancy = item
     ? occupancy.data?.find((row) => row.zone.id === item.zone.id)
     : undefined;
+  const { src: thumbnailSrc, onError: onThumbnailError } = useSnapshotSrc(
+    item?.thumbnail_url ?? item?.snapshot_url,
+  );
 
   return (
     <DashboardCard
@@ -60,12 +64,13 @@ export function LatestViolationCard({ zoneId, onOpenSnapshot }: LatestViolationC
             aria-label={`Buka snapshot ${item.event_code}`}
             className="relative flex aspect-video items-center justify-center overflow-hidden rounded-lg bg-brand-navy focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
           >
-            {item.thumbnail_url ? (
-              // eslint-disable-next-line @next/next/no-img-element -- URL signed dari backend, domain dinamis
-              <img src={item.thumbnail_url} alt="" className="size-full object-cover" />
-            ) : (
-              <ImageIcon className="size-6 text-white/40" />
-            )}
+            {/* eslint-disable-next-line @next/next/no-img-element -- URL signed dari backend, domain dinamis */}
+            <img
+              src={thumbnailSrc}
+              alt=""
+              className="size-full object-cover"
+              onError={onThumbnailError}
+            />
           </button>
 
           <div className="space-y-0.5">

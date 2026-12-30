@@ -5,6 +5,8 @@
 > **Lingkungan:** lokal — PostgreSQL 17.6 (native, port 5432), backend FastAPI (uv, Python 3.13), frontend Next.js 16.4.6 (dev server, port 3000)
 > **Tujuan:** memastikan endpoint backend benar-benar jalan sebelum disambungkan ke frontend, lalu mengintegrasikan endpoint yang sudah siap tanpa mematikan mock di seluruh aplikasi.
 
+> **Catatan 29 Desember 2026:** laporan ini arsip uji 7 Des, jadi status di dalamnya dibiarkan apa adanya. Sejak itu semua PR backend sudah di-merge ke `develop` (`90eb98b`) dan sisa integrasi selesai: `/map`, `/detections`, dan `/detections/export` kini dipakai frontend, `todayWib()` memakai tanggal nyata, dan `/app-shell` dihapus dari kontrak. Kondisi terkini: **18 endpoint nyata, 0 mock** — lihat [`audit-integrasi-frontend.md`](./audit-integrasi-frontend.md).
+
 ---
 
 ## 1. Ringkasan
@@ -244,13 +246,23 @@ Halaman yang menampilkan data asli (bukan mock):
 
 Halaman yang masih 100% mock: Pelanggaran, Prediksi, Peta Area, Riwayat Deteksi (masih "Halaman ini akan segera hadir"), badge menu.
 
+> **29 Des 2026:** tidak ada lagi halaman yang 100% mock. Pelanggaran dan Prediksi sudah memakai API asli (PR backend sudah merge), Peta Area dan Riwayat Deteksi memakai `/map` dan `/detections`.
+
 ---
 
 ## 7. Keterbatasan yang masih terlihat
 
 1. **Timestamp header masih mock.** Header semua halaman menampilkan "Senin, 16 Nov 2026 · 16:35 WIB" karena berasal dari `/app-shell` yang belum ada. Setelah data asli masuk, tanggal ini terlihat janggal — bisa sementara diganti waktu sekarang, atau menunggu endpoint `/app-shell`.
+
+   > **29 Des 2026:** selesai. `/app-shell` dihapus dari kontrak; identitas app jadi konstanta lokal `APP_SHELL` dan jam header memakai `useNow()` (jam browser).
+
 2. **Jam acuan dibekukan oleh `USE_MOCK`.** `lib/clock.ts` mengembalikan `2026-11-16T16:35` selama `USE_MOCK=true`. Ini tidak merusak endpoint yang sudah terintegrasi (semuanya memakai `period` preset, bukan `start_date`/`end_date`), tapi perlu diingat kalau nanti ada card yang mengirim rentang tanggal eksplisit: nilainya harus diambil dari `referenceNow()` yang sadar mode integrasi, bukan `USE_MOCK`.
+
+   > **29 Des 2026:** `MOCK_NOW`/`referenceNow()` dihapus; `todayWib()` selalu memakai jam sekarang. Kartu yang mengirim `start_date`/`end_date` (galeri Snapshot Pelanggaran) sudah terverifikasi memakai tanggal WIB hari ini.
+
 3. **Angka Pelanggaran di sidebar (19) dan card Dashboard masih mock**, termasuk trend "12% vs kemarin".
+
+   > **29 Des 2026:** sudah memakai API asli setelah PR backend Pelanggaran merge.
 4. **Refresh token belum dipakai**, jadi sesi mati total setelah 1 jam (401 → user harus login ulang).
 5. **Belum ada realtime di UI.** Data okupansi masih polling 20 detik; C6b SSE baru terbukti di level API.
 

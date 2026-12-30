@@ -20,8 +20,12 @@ const INTEGRATED_PATH_PATTERNS: readonly RegExp[] = [
   /^\/zones(\/\d+)?$/,
   /^\/cameras(\/\d+)?$/,
   /^\/cameras\/event-counts$/,
+  /^\/map$/,
+  /^\/detections$/,
+  // Ekspor CSV disajikan server; path terpisah dari daftar supaya tipe
+  // responsnya tidak tertukar.
+  /^\/detections\/export$/,
   /^\/occupancy\/(summary|zones|timeseries)$/,
-  // Belum ada di `develop`; tersedia di branch `feat/occupancy-forecast`.
   /^\/violations\/(summary|timeseries|breakdown)$/,
   /^\/predictions\/(summary|timeseries|zones)$/,
 ];

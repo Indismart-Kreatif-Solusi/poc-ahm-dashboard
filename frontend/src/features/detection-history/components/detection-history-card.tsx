@@ -21,9 +21,9 @@ import { SnapshotDialog } from "@/features/detection-history/components/snapshot
 import { DEFAULT_DETECTION_FILTERS } from "@/features/detection-history/constants";
 import type { DetectionFilters } from "@/features/detection-history/filter-types";
 import { useDetections } from "@/features/detection-history/hooks/use-detections";
-import { getDetections } from "@/features/detection-history/services/detection-history-service";
+import { exportDetectionsCsv } from "@/features/detection-history/services/detection-history-service";
 import type { Detection } from "@/features/detection-history/types";
-import { downloadCsv, DIRECTION_LABEL, toCsv } from "@/features/detection-history/utils";
+import { downloadBlobFile, DIRECTION_LABEL } from "@/features/detection-history/utils";
 import { useZones } from "@/features/zones/hooks/use-zones";
 import type { QueryInput } from "@/lib/api";
 import { formatDateTimeSeconds } from "@/lib/format";
@@ -199,15 +199,11 @@ export function DetectionHistoryCard() {
     setExporting(true);
 
     try {
-      // Ekspor mengikuti filter aktif, bukan hanya 10 baris yang terlihat.
-      const total = meta?.total ?? 0;
-      const result = await getDetections({
-        ...query,
-        page: 1,
-        perPage: Math.max(total, 1),
-      });
+      // Ekspor mengikuti filter aktif, bukan hanya baris yang terlihat. Server
+      // menyiapkan CSV-nya sendiri, jadi tidak terbatas `per_page` 100.
+      const { filename, blob } = await exportDetectionsCsv(query);
 
-      downloadCsv(`history-deteksi-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(result.data));
+      downloadBlobFile(filename, blob);
     } catch (cause) {
       setExportError(cause instanceof Error ? cause.message : "Ekspor gagal.");
     } finally {
