@@ -4,6 +4,9 @@ One supervisor per process owns a dedicated psycopg ``LISTEN`` connection and
 one refresh task. Subscribers never touch the listener; they read the newest
 encoded frame from a latest-only slot. Both tasks start with the first
 ``subscribe`` and stop with ``aclose``.
+
+The module also holds the shared ``NotifyStream`` base; the latest-only slot is
+the C6 behaviour, since each subclass sets its own queue size.
 """
 
 import asyncio
@@ -15,6 +18,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Any
 from uuid import uuid4
 
 import psycopg
@@ -92,12 +96,13 @@ class _InvalidZone:
 
 
 class Subscription:
-    """A single stream consumer with a latest-only pending slot."""
+    """A single stream consumer with a bounded pending queue."""
 
-    def __init__(self, zone_id: int | None, user_id: int) -> None:
+    def __init__(self, zone_id: int | None, user_id: int, maxsize: int = 1) -> None:
         self.zone_id = zone_id
         self.user_id = user_id
-        self.snapshots: asyncio.Queue[Snapshot] = asyncio.Queue(maxsize=1)
+        # Items are Snapshot | bytes; Any spares single-type consumers a narrowing.
+        self.snapshots: asyncio.Queue[Any] = asyncio.Queue(maxsize)
         self.zone_not_found: str | None = None
         self.closed = asyncio.Event()
 
@@ -119,7 +124,7 @@ def _offer(subscription: Subscription, snapshot: Snapshot) -> None:
 
 
 class _SubscriptionContext:
-    def __init__(self, stream: "CameraEventStream", zone_id: int | None, user_id: int):
+    def __init__(self, stream: "NotifyStream", zone_id: int | None, user_id: int):
         self._stream = stream
         self._zone_id = zone_id
         self._user_id = user_id
@@ -136,8 +141,12 @@ class _SubscriptionContext:
         return False
 
 
-class CameraEventStream:
+class NotifyStream:
     """Process-wide LISTEN session and local snapshot fan-out."""
+
+    channels: tuple[str, ...] = (CHANNEL,)
+    application_name: str = "ahm-c6-listener"
+    queue_size: int = 1
 
     def __init__(
         self,
@@ -209,14 +218,19 @@ class CameraEventStream:
         if zone_id in self._filters:
             self._mark_dirty({zone_id}, immediate=True)
 
+    def _limits(self) -> tuple[int, int]:
+        """Stream capacity per process and per user."""
+        return MAX_STREAMS, MAX_STREAMS_PER_USER
+
     async def _admit(self, zone_id: int | None, user_id: int) -> Subscription:
         if self._closed or self._failed:
             raise unavailable()
         if not self._filters:
             self._reset_idle_failure_episode()
-        if self._total >= MAX_STREAMS:
+        max_streams, max_per_user = self._limits()
+        if self._total >= max_streams:
             raise unavailable("Kapasitas stream proses penuh")
-        if self._per_user.get(user_id, 0) >= MAX_STREAMS_PER_USER:
+        if self._per_user.get(user_id, 0) >= max_per_user:
             raise _too_many()
         if (
             not self._query_healthy
@@ -226,7 +240,7 @@ class CameraEventStream:
 
         self._total += 1
         self._per_user[user_id] = self._per_user.get(user_id, 0) + 1
-        subscription = Subscription(zone_id, user_id)
+        subscription = Subscription(zone_id, user_id, self.queue_size)
         try:
             await self._ensure_ready()
             if (
@@ -454,7 +468,11 @@ class CameraEventStream:
                 raise
             except Exception as exc:
                 # A failed pass must not kill the only refresh task silently.
-                logger.exception("snapshot refresh loop failed: %s", type(exc).__name__)
+                logger.exception(
+                    "%s: snapshot refresh loop failed: %s",
+                    self.application_name,
+                    type(exc).__name__,
+                )
                 self._query_failed()
                 await asyncio.sleep(self._query_timeout_s)
 
@@ -528,18 +546,12 @@ class CameraEventStream:
         recovering = self._failures > 0 or not self._query_healthy
         for key, (rows, pending_at) in success:
             group = filter_groups[key]
-            snapshot = None
-            for subscription in subscribers_by_key[key]:
-                if subscription not in group or subscription.closed.is_set():
-                    continue
-                if snapshot is None:
-                    snapshot = Snapshot(
-                        day=day, as_of=as_of, frame=_encode_snapshot_frame(rows)
-                    )
-                _offer(subscription, snapshot)
-            if snapshot is None and recovering:
-                # Prove the encoder recovered even if every recipient closed.
-                _encode_snapshot_frame(rows)
+            audience = {
+                subscription
+                for subscription in subscribers_by_key[key] & group
+                if not subscription.closed.is_set()
+            }
+            self._publish(audience, rows, day=day, as_of=as_of, recovering=recovering)
 
             self._key_failures.pop(key, None)
             if any(not subscription.closed.is_set() for subscription in group):
@@ -589,12 +601,166 @@ class CameraEventStream:
         if self._failures >= _FAILURE_BUDGET and self._query_healthy:
             self._query_healthy = False
             logger.warning(
-                "snapshot refresh loop failed %d times; closing local streams",
+                "%s: snapshot refresh loop failed %d times; closing local streams",
+                self.application_name,
                 self._failures,
             )
             for subscribers in self._filters.values():
                 for subscription in subscribers:
                     subscription.closed.set()
+
+    def _read_rows(
+        self, zone_id: int | None, as_of: datetime
+    ) -> tuple[Any, datetime | None] | _InvalidZone:
+        """Read one filter in a worker thread; also return the next due time."""
+        raise NotImplementedError
+
+    def _publish(
+        self,
+        audience: set[Subscription],
+        result: Any,
+        *,
+        day: date,
+        as_of: datetime,
+        recovering: bool,
+    ) -> None:
+        """Encode and queue one successful read for its still-open audience."""
+        raise NotImplementedError
+
+    def _apply_timeout(self, session: Session) -> None:
+        milliseconds = max(1, int(self._query_timeout_s * 1000))
+        session.execute(
+            text("SELECT set_config('statement_timeout', :value, true)"),
+            {"value": str(milliseconds)},
+        )
+
+    async def _listen_loop(self) -> None:
+        backoff = _BACKOFF_MIN_S
+        while True:
+            try:
+                connection, pid = await self._open_listener()
+            except asyncio.CancelledError:
+                raise
+            # The supervisor retries startup failures without logging connection details.
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "%s: listener connect failed: %s",
+                    self.application_name,
+                    type(exc).__name__,
+                )
+                self._listener_failed()
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, _BACKOFF_MAX_S)
+                continue
+
+            self._listener_conn = connection
+            self.listener_pid = pid
+            self._listener_was_ready = True
+            self._failed = False
+            self._generation += 1
+            self._ready.set()
+            self._state.set()
+            logger.info("%s: listener ready on pid=%s", self.application_name, pid)
+            backoff = _BACKOFF_MIN_S
+
+            notifier = None
+            try:
+                notifier = connection.notifies(timeout=_NOTIFY_TIMEOUT_S)
+                while True:
+                    note = await anext(notifier, None)
+                    if note is None:
+                        # The generator deadline elapsed: prove LISTEN is still
+                        # alive, then start a fresh deadline.
+                        await notifier.aclose()
+                        await self._probe_listener(connection)
+                        notifier = connection.notifies(timeout=_NOTIFY_TIMEOUT_S)
+                        continue
+                    self._on_notify(note.channel, note.payload)
+            except asyncio.CancelledError:
+                raise
+            # Even unexpected failures must invalidate subscribers before reconnecting.
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "%s: listener lost: %s", self.application_name, type(exc).__name__
+                )
+            finally:
+                if notifier is not None:
+                    with contextlib.suppress(BaseException):
+                        await notifier.aclose()
+                self._listener_conn = None
+                self.listener_pid = None
+                with contextlib.suppress(Exception):
+                    await connection.close()
+
+            if self._closed:
+                return
+            self._listener_failed()
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, _BACKOFF_MAX_S)
+
+    def _listener_failed(self) -> None:
+        self._generation += 1
+        self._ready.clear()
+        if self._listener_was_ready:
+            self._failed = True
+        for subscribers in self._filters.values():
+            for subscription in subscribers:
+                subscription.closed.set()
+        self._state.set()
+
+    def _on_notify(self, channel: str, payload: str) -> None:
+        keys = self._notification_keys(payload)
+        if payload.strip():
+            self._mark_dirty(keys)
+        else:
+            self._mark_dirty(keys, coalesce_s=_BROADCAST_COALESCE_S)
+
+    async def _open_listener(self) -> tuple[psycopg.AsyncConnection, int]:
+        args, kwargs = self._engine.dialect.create_connect_args(self._engine.url)
+        kwargs.setdefault("connect_timeout", _CONNECT_TIMEOUT_S)
+        connection = await psycopg.AsyncConnection.connect(
+            *args,
+            **kwargs,
+            autocommit=True,
+            application_name=f"{self.application_name}-{uuid4().hex[:12]}",
+        )
+        try:
+            await asyncio.wait_for(
+                connection.execute(
+                    sql.SQL("SET statement_timeout = {}").format(
+                        sql.Literal(int(_PROBE_TIMEOUT_S * 1000))
+                    )
+                ),
+                _PROBE_TIMEOUT_S,
+            )
+            for channel in self.channels:
+                await asyncio.wait_for(
+                    connection.execute(
+                        sql.SQL("LISTEN {}").format(sql.Identifier(channel))
+                    ),
+                    _PROBE_TIMEOUT_S,
+                )
+            return connection, await self._probe_listener(connection)
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await connection.close()
+            raise
+
+    async def _probe_listener(self, connection: psycopg.AsyncConnection) -> int:
+        cursor = await asyncio.wait_for(
+            connection.execute(
+                "SELECT pg_backend_pid(), ARRAY(SELECT pg_listening_channels())"
+            ),
+            _PROBE_TIMEOUT_S,
+        )
+        row = await asyncio.wait_for(cursor.fetchone(), _PROBE_TIMEOUT_S)
+        if row is None or not set(self.channels).issubset(row[1] or ()):
+            raise RuntimeError("LISTEN vanished from the listener session")
+        return row[0]
+
+
+class CameraEventStream(NotifyStream):
+    """Camera event count snapshots, one group per zone filter."""
 
     def _read_rows(
         self, zone_id: int | None, as_of: datetime
@@ -631,123 +797,21 @@ class CameraEventStream:
                     pending = pending.where(col(Detection.zone_id) == zone_id)
                 return rows, session.scalar(pending.order_by(detected_at).limit(1))
 
-    def _apply_timeout(self, session: Session) -> None:
-        milliseconds = max(1, int(self._query_timeout_s * 1000))
-        session.execute(
-            text("SELECT set_config('statement_timeout', :value, true)"),
-            {"value": str(milliseconds)},
-        )
-
-    async def _listen_loop(self) -> None:
-        backoff = _BACKOFF_MIN_S
-        while True:
-            try:
-                connection, pid = await self._open_listener()
-            except asyncio.CancelledError:
-                raise
-            # The supervisor retries startup failures without logging connection details.
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("listener connect failed: %s", type(exc).__name__)
-                self._listener_failed()
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, _BACKOFF_MAX_S)
-                continue
-
-            self._listener_conn = connection
-            self.listener_pid = pid
-            self._listener_was_ready = True
-            self._failed = False
-            self._generation += 1
-            self._ready.set()
-            self._state.set()
-            logger.info("listener ready on pid=%s", pid)
-            backoff = _BACKOFF_MIN_S
-
-            notifier = None
-            try:
-                notifier = connection.notifies(timeout=_NOTIFY_TIMEOUT_S)
-                while True:
-                    note = await anext(notifier, None)
-                    if note is None:
-                        # The generator deadline elapsed: prove LISTEN is still
-                        # alive, then start a fresh deadline.
-                        await notifier.aclose()
-                        await self._probe_listener(connection)
-                        notifier = connection.notifies(timeout=_NOTIFY_TIMEOUT_S)
-                        continue
-                    keys = self._notification_keys(note.payload)
-                    if note.payload.strip():
-                        self._mark_dirty(keys)
-                    else:
-                        self._mark_dirty(keys, coalesce_s=_BROADCAST_COALESCE_S)
-            except asyncio.CancelledError:
-                raise
-            # Even unexpected failures must invalidate subscribers before reconnecting.
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("listener lost: %s", type(exc).__name__)
-            finally:
-                if notifier is not None:
-                    with contextlib.suppress(BaseException):
-                        await notifier.aclose()
-                self._listener_conn = None
-                self.listener_pid = None
-                with contextlib.suppress(Exception):
-                    await connection.close()
-
-            if self._closed:
-                return
-            self._listener_failed()
-            await asyncio.sleep(backoff)
-            backoff = min(backoff * 2, _BACKOFF_MAX_S)
-
-    def _listener_failed(self) -> None:
-        self._generation += 1
-        self._ready.clear()
-        if self._listener_was_ready:
-            self._failed = True
-        for subscribers in self._filters.values():
-            for subscription in subscribers:
-                subscription.closed.set()
-        self._state.set()
-
-    async def _open_listener(self) -> tuple[psycopg.AsyncConnection, int]:
-        args, kwargs = self._engine.dialect.create_connect_args(self._engine.url)
-        kwargs.setdefault("connect_timeout", _CONNECT_TIMEOUT_S)
-        connection = await psycopg.AsyncConnection.connect(
-            *args,
-            **kwargs,
-            autocommit=True,
-            application_name=f"ahm-c6-listener-{uuid4().hex[:12]}",
-        )
-        try:
-            await asyncio.wait_for(
-                connection.execute(
-                    sql.SQL("SET statement_timeout = {}").format(
-                        sql.Literal(int(_PROBE_TIMEOUT_S * 1000))
-                    )
-                ),
-                _PROBE_TIMEOUT_S,
+    def _publish(
+        self,
+        audience: set[Subscription],
+        result: list[dict],
+        *,
+        day: date,
+        as_of: datetime,
+        recovering: bool,
+    ) -> None:
+        if audience:
+            snapshot = Snapshot(
+                day=day, as_of=as_of, frame=_encode_snapshot_frame(result)
             )
-            await asyncio.wait_for(
-                connection.execute(
-                    sql.SQL("LISTEN {}").format(sql.Identifier(CHANNEL))
-                ),
-                _PROBE_TIMEOUT_S,
-            )
-            return connection, await self._probe_listener(connection)
-        except BaseException:
-            with contextlib.suppress(Exception):
-                await connection.close()
-            raise
-
-    async def _probe_listener(self, connection: psycopg.AsyncConnection) -> int:
-        cursor = await asyncio.wait_for(
-            connection.execute(
-                "SELECT pg_backend_pid(), ARRAY(SELECT pg_listening_channels())"
-            ),
-            _PROBE_TIMEOUT_S,
-        )
-        row = await asyncio.wait_for(cursor.fetchone(), _PROBE_TIMEOUT_S)
-        if row is None or CHANNEL not in (row[1] or ()):
-            raise RuntimeError("LISTEN vanished from the listener session")
-        return row[0]
+            for subscription in audience:
+                _offer(subscription, snapshot)
+        elif recovering:
+            # Prove the encoder recovered even if every recipient closed.
+            _encode_snapshot_frame(result)

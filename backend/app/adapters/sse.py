@@ -204,7 +204,7 @@ class CameraEventStreamResponse(StreamingResponse):
                     _, first = await self._next_event(subscription, wait, disconnected)
                     if disconnected.is_set():
                         return
-                    if first is None:
+                    if not isinstance(first, Snapshot):
                         continue
                     headers = self.raw_headers
                     before = loop.time()
@@ -329,7 +329,7 @@ class CameraEventStreamResponse(StreamingResponse):
         loop = asyncio.get_running_loop()
         keepalive_at = loop.time() + self._keepalive_s
         recheck_at = loop.time() + self._recheck_s
-        snapshot: Snapshot | None = first
+        snapshot: Snapshot | bytes | None = first
         while True:
             if disconnected.is_set():
                 return
@@ -370,7 +370,7 @@ class CameraEventStreamResponse(StreamingResponse):
         subscription: Subscription,
         timeout: float,
         disconnected: asyncio.Event,
-    ) -> tuple[str, Snapshot | None]:
+    ) -> tuple[str, Snapshot | bytes | None]:
         getter = asyncio.ensure_future(subscription.snapshots.get())
         closed = asyncio.ensure_future(subscription.closed.wait())
         watched = asyncio.ensure_future(disconnected.wait())
