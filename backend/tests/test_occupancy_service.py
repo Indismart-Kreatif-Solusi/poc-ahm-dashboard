@@ -616,6 +616,26 @@ def test_trend_compares_across_midnight(
     assert data["entries"] == {"count": 1, "change_pct_vs_previous": 0.0}
 
 
+def test_trend_counts_the_earlier_moment_from_its_own_quietest_point(
+    session, zone_factory, camera_factory, detection_factory
+):
+    zone = zone_factory(capacity=10)
+    camera = camera_factory(zone)
+    for instant in (
+        at(23, 30, days_ago=2), at(23, 30, days_ago=2),
+        at(9, days_ago=1), at(9, days_ago=1), at(23, 40, days_ago=1),
+        at(11, 5), at(11, 20),
+    ):
+        detection_factory(zone, camera, detected_at=instant, direction="IN")
+
+    # 23:50 still looks back to 23:00 two days ago, 00:05 no longer does.
+    for as_of, current, trend in [(at(0, 5), 3, -40.0), (at(11, 30), 3, 50.0)]:
+        data = occupancy.summary(
+            session, period="today", start_date=None, end_date=None, zone_id=None, as_of=as_of
+        )
+        assert (data["current_count"], data["change_15m_pct"]) == (current, trend)
+
+
 def test_zone_status_and_display_do_not_round_into_next_band(
     session, zone_factory, camera_factory
 ):

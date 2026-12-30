@@ -21,7 +21,9 @@ from app.services.people_flow import (
     AREA,
     HOUR,
     WINDOW,
+    Flow,
     counts_at,
+    hour_start,
     load_flows,
     load_peaks,
     spans,
@@ -88,6 +90,20 @@ def area_count(session: Session, *, as_of: datetime, zone_id: int | None = None)
     """
     flows = load_flows(session, spans(as_of, as_of), by_zone=False, zone_id=zone_id)
     return counts_at(flows.get(AREA, []), [as_of])[0]
+
+
+def _count_before(
+    session: Session, flows: list[Flow], *, as_of: datetime, zone_id: int | None
+) -> int:
+    """``area_count`` at an earlier instant, re-reading only the hour it cuts through."""
+    hour = hour_start(as_of)
+    midnight = wib_day_bounds(wib_day(as_of))[0]
+    cut = load_flows(session, [(midnight, hour, as_of)], by_zone=False, zone_id=zone_id)
+    earlier = [flow for flow in flows if flow.start < hour]
+    # Read on its own, that hour starts from level 0 instead of the running level.
+    level = sum(flow.ins - flow.outs for flow in earlier)
+    last = [flow._replace(low=flow.low + level, high=flow.high + level) for flow in cut.get(AREA, [])]
+    return counts_at(earlier + last, [as_of])[0]
 
 
 def flow_counts(
@@ -165,16 +181,26 @@ def _load_zone_rows(
     end: datetime,
     zone_id: int | None,
     with_details: bool,
+    total_current: int | None = None,
 ) -> tuple[list[dict], dict]:
     zone_list = master.list_zones(session)
     if zone_id is not None:
         zone_list = [zone for zone in zone_list if zone.id == zone_id]
-    current = current_counts(session, as_of=as_of, zone_id=zone_id)
+    flows = None
+    if with_details and end == as_of:
+        flows = load_flows(session, spans(start, end), by_zone=True, zone_id=zone_id)
+        current = {zone: counts_at(buckets, [as_of])[0] for zone, buckets in flows.items()}
+    else:
+        current = current_counts(session, as_of=as_of, zone_id=zone_id)
+    if total_current is None:
+        total_current = area_count(session, as_of=as_of, zone_id=zone_id)
     cameras: dict[int, list[dict]] = {}
     peaks: dict[int, tuple[int, datetime]] = {}
     if with_details:
         cameras = _zone_cameras(session, [zone.id for zone in zone_list if zone.id is not None])
-        peaks = load_peaks(session, start=start, end=end, by_zone=True, zone_id=zone_id)
+        peaks = load_peaks(
+            session, start=start, end=end, by_zone=True, zone_id=zone_id, flows_by_scope=flows
+        )
 
     rows = []
     for zone in zone_list:
@@ -208,7 +234,7 @@ def _load_zone_rows(
     rows.sort(key=lambda row: Fraction(-row["current_count"], row["capacity"]))
     meta = {
         "as_of": to_wib(as_of).isoformat(),
-        "total_current": area_count(session, as_of=as_of, zone_id=zone_id),
+        "total_current": total_current,
         "total_capacity": total_capacity,
     }
     return rows, meta
@@ -232,7 +258,18 @@ def summary(
         as_of=now,
         clamp_end_to_as_of=True,
     )
-    previous_total = area_count(session, as_of=now - timedelta(minutes=15), zone_id=zone_id)
+    earlier = now - timedelta(minutes=15)
+    flows = None
+    total_current = None
+    if resolved.end == now:
+        flows = load_flows(
+            session, spans(min(resolved.start, earlier), now), by_zone=False, zone_id=zone_id
+        )
+        area = flows.get(AREA, [])
+        total_current = counts_at(area, [now])[0]
+        previous_total = _count_before(session, area, as_of=earlier, zone_id=zone_id)
+    else:
+        previous_total = area_count(session, as_of=earlier, zone_id=zone_id)
     rows, meta = _load_zone_rows(
         session,
         as_of=now,
@@ -240,6 +277,7 @@ def summary(
         end=resolved.end,
         zone_id=zone_id,
         with_details=False,
+        total_current=total_current,
     )
 
     current_total = meta["total_current"]
@@ -259,7 +297,8 @@ def summary(
         )
 
     peaks = load_peaks(
-        session, start=resolved.start, end=resolved.end, by_zone=False, zone_id=zone_id
+        session, start=resolved.start, end=resolved.end, by_zone=False, zone_id=zone_id,
+        flows_by_scope=flows,
     )
 
     highest = (

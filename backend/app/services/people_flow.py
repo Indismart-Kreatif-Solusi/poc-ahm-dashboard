@@ -162,13 +162,17 @@ def counts_at(flows: Sequence[Flow], times: Iterable[datetime]) -> list[int]:
 
 
 def load_peaks(
-    session: Session, *, start: datetime, end: datetime, by_zone: bool, zone_id: int | None = None
+    session: Session, *, start: datetime, end: datetime, by_zone: bool, zone_id: int | None = None,
+    flows_by_scope: dict[int, list[Flow]] | None = None,
 ) -> dict[int, tuple[int, datetime]]:
-    """Most people inside during ``[start, end)`` per scope, and when that was first reached."""
+    """Most people inside during ``[start, end)`` per scope, and when that was first reached.
+
+    Pass ``flows_by_scope`` when hourly flows up to ``end`` are already loaded.
+    """
+    if flows_by_scope is None:
+        flows_by_scope = load_flows(session, spans(start, end), by_zone=by_zone, zone_id=zone_id)
     peaks: dict[int, tuple[int, datetime]] = {}
-    for scope, flows in load_flows(
-        session, spans(start, end), by_zone=by_zone, zone_id=zone_id
-    ).items():
+    for scope, flows in flows_by_scope.items():
         meter = _Meter()
         best: tuple[int, Flow, int, int] | None = None
         for flow in flows:
