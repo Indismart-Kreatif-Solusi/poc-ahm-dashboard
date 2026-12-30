@@ -1,4 +1,4 @@
-"""Authenticated SSE adapter for camera event counts.
+"""Authenticated SSE adapter for camera event counts and live events.
 
 The route closes its request session before returning this response, so the
 adapter owns admission, the first-snapshot wait, and the recheck session. It
@@ -32,6 +32,7 @@ from app.services.camera_event_stream import (
     Subscription,
     unavailable,
 )
+from app.services.event_stream import EventStream
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,14 @@ def c6_stream(request: Request) -> CameraEventStream:
     if stream is None:
         raise AppError(500, "INTERNAL_ERROR", "C6 stream tidak siap")
     return cast(CameraEventStream, stream)
+
+
+def live_stream(request: Request) -> EventStream:
+    """Typed access to the lifespan-owned stream; fail with a clear 500."""
+    stream = getattr(request.state, "live_stream", None)
+    if stream is None:
+        raise AppError(500, "INTERNAL_ERROR", "Stream peristiwa tidak siap")
+    return cast(EventStream, stream)
 
 
 def _token_expired() -> AppError:
@@ -204,7 +213,7 @@ class CameraEventStreamResponse(StreamingResponse):
                     _, first = await self._next_event(subscription, wait, disconnected)
                     if disconnected.is_set():
                         return
-                    if first is None:
+                    if not isinstance(first, Snapshot):
                         continue
                     headers = self.raw_headers
                     before = loop.time()
@@ -329,7 +338,7 @@ class CameraEventStreamResponse(StreamingResponse):
         loop = asyncio.get_running_loop()
         keepalive_at = loop.time() + self._keepalive_s
         recheck_at = loop.time() + self._recheck_s
-        snapshot: Snapshot | None = first
+        snapshot: Snapshot | bytes | None = first
         while True:
             if disconnected.is_set():
                 return
@@ -370,7 +379,7 @@ class CameraEventStreamResponse(StreamingResponse):
         subscription: Subscription,
         timeout: float,
         disconnected: asyncio.Event,
-    ) -> tuple[str, Snapshot | None]:
+    ) -> tuple[str, Snapshot | bytes | None]:
         getter = asyncio.ensure_future(subscription.snapshots.get())
         closed = asyncio.ensure_future(subscription.closed.wait())
         watched = asyncio.ensure_future(disconnected.wait())
@@ -444,4 +453,4 @@ class CameraEventStreamResponse(StreamingResponse):
             validate_access_payload(session, self._access_payload)
 
 
-__all__ = ["CameraEventStreamResponse", "c6_stream"]
+__all__ = ["CameraEventStreamResponse", "c6_stream", "live_stream"]

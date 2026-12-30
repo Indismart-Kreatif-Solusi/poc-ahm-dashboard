@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from app.adapters.detection_export import DetectionExportResponse
 from app.core import time
 from app.core.envelope import ok
+from app.core.errors import AppError
 from app.deps import (
     CurrentUser,
     DbSession,
@@ -48,7 +49,22 @@ def detection_list(
     `snapshot_url` dan `thumbnail_url` selalu ada sebagai properti; masing-masing
     `null` bila key media yang sesuai tidak tercatat. URL bukan jaminan objek
     tersedia di CDN. Halaman di luar hasil tetap membawa `meta` dan `data: []`.
+
+    Pagination bernomor adalah default; `total` dan `total_pages` berlaku per
+    request, bukan untuk seluruh penelusuran saat data berubah. Untuk
+    penelusuran berurutan, kirim `pagination=cursor` tanpa `page`. Lanjutkan
+    dengan `cursor=meta.next_cursor` menggunakan filter dan urutan yang sama.
+    `per_page` boleh berubah. Mode ini mengembalikan `meta.per_page` dan
+    `meta.next_cursor` (`null` pada akhir hasil). Rentang WIB dan cutoff dari
+    halaman pertama dipertahankan, tetapi data tetap dibaca per request.
+    Cursor tidak valid atau kombinasi parameter yang salah mendapat `400`.
     """
+    if query.pagination == "cursor" and "page" in request.query_params:
+        message = "page tidak boleh dikirim dalam mode cursor"
+        raise AppError(400, "VALIDATION_ERROR", message, [{"field": "page", "message": message}])
+    if query.cursor is not None and query.pagination != "cursor":
+        message = "cursor memerlukan pagination=cursor"
+        raise AppError(400, "VALIDATION_ERROR", message, [{"field": "cursor", "message": message}])
     data, meta = list_detections(
         session,
         query,

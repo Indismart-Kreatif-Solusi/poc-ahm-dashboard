@@ -402,7 +402,7 @@ def _load_zone_rows(
     return rows, meta
 
 
-def summary(
+def summary_with_zones(
     session: Session,
     *,
     period: PeriodName,
@@ -410,7 +410,8 @@ def summary(
     end_date: date | None,
     zone_id: int | None,
     as_of: datetime | None = None,
-) -> dict:
+) -> tuple[dict, list[dict]]:
+    """O1 data plus the per-zone rows it was computed from."""
     now = as_of or now_utc()
     resolved = resolve_period(
         period,
@@ -483,7 +484,7 @@ def summary(
 
     camera_totals = master.camera_counts(session, zone_id=zone_id)
 
-    return {
+    data = {
         "as_of": meta["as_of"],
         "current_count": current_total,
         "capacity": capacity,
@@ -507,6 +508,36 @@ def summary(
             "total": camera_totals["total"],
         },
     }
+    zone_items = [
+        {
+            "id": row["zone"]["id"],
+            "current_count": row["current_count"],
+            "utilization_pct": row["utilization_pct"],
+            "status": row["status"],
+        }
+        for row in rows
+    ]
+    return data, zone_items
+
+
+def summary(
+    session: Session,
+    *,
+    period: PeriodName,
+    start_date: date | None,
+    end_date: date | None,
+    zone_id: int | None,
+    as_of: datetime | None = None,
+) -> dict:
+    data, _ = summary_with_zones(
+        session,
+        period=period,
+        start_date=start_date,
+        end_date=end_date,
+        zone_id=zone_id,
+        as_of=as_of,
+    )
+    return data
 
 
 def zones(
