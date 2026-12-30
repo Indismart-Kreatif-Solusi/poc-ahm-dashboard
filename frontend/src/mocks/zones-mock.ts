@@ -2,6 +2,7 @@ import type { Zone, ZonePayload, ZonesMeta } from "@/features/zones/types";
 import { ApiError, type ApiEnvelope, type ApiErrorDetail, type ZoneType } from "@/lib/api";
 import type { MockResolver } from "@/lib/api/client";
 
+import camerasSeed from "@/mocks/cameras.json";
 import seedFile from "@/mocks/zones.json";
 
 /**
@@ -24,6 +25,19 @@ const zones: Zone[] = (seedFile as unknown as { data: Zone[] }).data.map((zone) 
 /** Dipakai mock kamera untuk mengisi `zone` (ZoneRef). */
 export function findMockZone(id: number) {
   return zones.find((zone) => zone.id === id);
+}
+
+/**
+ * Apakah zona masih punya kamera?
+ *
+ * Mock tidak bisa membaca state kamera di `cameras-mock` (modul itu sudah
+ * mengimpor file ini — akan jadi circular import). Yang dibaca cukup data
+ * awal `cameras.json`: tambah kamera di mode mock memang tidak bertahan
+ * setelah refresh, jadi aturan 409 ini cukup untuk menguji jalur error.
+ */
+function hasMockCameraInZone(zoneId: number) {
+  const seed = camerasSeed as unknown as { data: { zone: { id: number } }[] };
+  return seed.data.some((camera) => camera.zone.id === zoneId);
 }
 
 function validate(body: unknown, currentId?: number): ZonePayload {
@@ -90,4 +104,20 @@ export function mockUpdateZone(id: number, body: unknown): ApiEnvelope<Zone> {
   Object.assign(zone, payload, { type_label: ZONE_TYPE_LABEL[payload.type] });
 
   return { success: true, data: { ...zone } };
+}
+
+export function mockDeleteZone(id: number): ApiEnvelope<null> {
+  const index = zones.findIndex((item) => item.id === id);
+  if (index === -1) {
+    throw new ApiError("Zona tidak ditemukan", { code: "NOT_FOUND", status: 404 });
+  }
+
+  // Backend menolak (409) kalau zona masih punya kamera. Mock meniru aturan
+  // yang sama supaya jalur error di UI bisa diuji tanpa menyalakan backend.
+  if (hasMockCameraInZone(id)) {
+    throw new ApiError("Zona masih dipakai kamera", { code: "CONFLICT", status: 409 });
+  }
+
+  zones.splice(index, 1);
+  return { success: true, data: null };
 }

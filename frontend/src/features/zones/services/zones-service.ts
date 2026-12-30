@@ -1,7 +1,7 @@
 import type { Zone, ZonePayload, ZonesMeta } from "@/features/zones/types";
 import { send, type QueryInput } from "@/lib/api";
 import { fetchWithMeta } from "@/lib/fetcher";
-import { mockCreateZone, mockUpdateZone, mockZones } from "@/mocks/zones-mock";
+import { mockCreateZone, mockDeleteZone, mockUpdateZone, mockZones } from "@/mocks/zones-mock";
 
 const ZONES_ENDPOINT = "/zones";
 
@@ -26,4 +26,16 @@ export async function updateZone(id: number, payload: ZonePayload) {
     mock: (body) => mockUpdateZone(id, body),
   });
   return data;
+}
+
+/**
+ * Z4 — hapus zona.
+ *
+ * Backend menjawab 204 (tanpa body). Bisa gagal dengan 403 (bukan admin),
+ * 404 (zona sudah tidak ada), atau 409 (zona masih dipakai kamera).
+ */
+export async function deleteZone(id: number) {
+  await send<null>("DELETE", `${ZONES_ENDPOINT}/${id}`, {
+    mock: () => mockDeleteZone(id),
+  });
 }

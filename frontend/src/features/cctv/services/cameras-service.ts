@@ -1,7 +1,12 @@
 import type { Camera, CameraPayload, CamerasMeta } from "@/features/cctv/types";
 import { send, type QueryInput } from "@/lib/api";
 import { fetchWithMeta } from "@/lib/fetcher";
-import { mockCameras, mockCreateCamera, mockUpdateCamera } from "@/mocks/cameras-mock";
+import {
+  mockCameras,
+  mockCreateCamera,
+  mockDeleteCamera,
+  mockUpdateCamera,
+} from "@/mocks/cameras-mock";
 
 const CAMERAS_ENDPOINT = "/cameras";
 
@@ -26,4 +31,16 @@ export async function updateCamera(id: number, payload: CameraPayload) {
     mock: (body) => mockUpdateCamera(id, body),
   });
   return data;
+}
+
+/**
+ * C4 — hapus kamera.
+ *
+ * Backend menjawab 204 (tanpa body). Bisa gagal dengan 403 (bukan admin),
+ * 404 (kamera sudah tidak ada), atau 409 (kamera masih dipakai data terkait).
+ */
+export async function deleteCamera(id: number) {
+  await send<null>("DELETE", `${CAMERAS_ENDPOINT}/${id}`, {
+    mock: () => mockDeleteCamera(id),
+  });
 }

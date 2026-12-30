@@ -127,3 +127,13 @@ export function mockUpdateCamera(id: number, body: unknown): ApiEnvelope<Camera>
 
   return { success: true, data: copy(camera) };
 }
+
+export function mockDeleteCamera(id: number): ApiEnvelope<null> {
+  const index = cameras.findIndex((item) => item.id === id);
+  if (index === -1) {
+    throw new ApiError("Kamera tidak ditemukan", { code: "NOT_FOUND", status: 404 });
+  }
+
+  cameras.splice(index, 1);
+  return { success: true, data: null };
+}

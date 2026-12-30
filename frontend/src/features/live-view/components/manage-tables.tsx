@@ -1,6 +1,6 @@
 "use client";
 
-import { Cctv, Map as MapIcon, Pencil, Plus } from "lucide-react";
+import { Cctv, Map as MapIcon, Pencil, Plus, Trash2 } from "lucide-react";
 
 import { DashboardCard } from "@/components/shared/dashboard-card";
 import { Button } from "@/components/ui/button";
@@ -48,6 +48,14 @@ function EditButton({ label, onClick }: { label: string; onClick: () => void }) 
   );
 }
 
+function DeleteButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Button size="xs" variant="outline" aria-label={label} onClick={onClick}>
+      <Trash2 /> Hapus
+    </Button>
+  );
+}
+
 function SkeletonRows({ cols }: { cols: number }) {
   return Array.from({ length: 4 }, (_, row) => (
     <TableRow key={row} className="hover:bg-transparent">
@@ -77,6 +85,7 @@ type TableCardProps<T, M> = {
   onRetry: () => void;
   onAdd: () => void;
   onEdit: (item: T) => void;
+  onDelete: (item: T) => void;
 };
 
 /** Card "Kamera" — tabel kelola kamera. C1 `GET /cameras`. */
@@ -87,6 +96,7 @@ export function CameraTableCard({
   onRetry,
   onAdd,
   onEdit,
+  onDelete,
 }: TableCardProps<Camera, CamerasMeta>) {
   return (
     <DashboardCard
@@ -135,7 +145,13 @@ export function CameraTableCard({
                       <CameraStatusBadge status={camera.status} />
                     </TableCell>
                     <TableCell>
-                      <EditButton label={`Edit ${camera.name}`} onClick={() => onEdit(camera)} />
+                      <div className="flex items-center gap-1">
+                        <EditButton label={`Edit ${camera.name}`} onClick={() => onEdit(camera)} />
+                        <DeleteButton
+                          label={`Hapus ${camera.name}`}
+                          onClick={() => onDelete(camera)}
+                        />
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))
@@ -156,6 +172,7 @@ export function ZoneTableCard({
   onRetry,
   onAdd,
   onEdit,
+  onDelete,
 }: TableCardProps<Zone, ZonesMeta>) {
   return (
     <DashboardCard
@@ -201,7 +218,13 @@ export function ZoneTableCard({
                       {formatNumber(zone.capacity)}
                     </TableCell>
                     <TableCell>
-                      <EditButton label={`Edit ${zone.name}`} onClick={() => onEdit(zone)} />
+                      <div className="flex items-center gap-1">
+                        <EditButton label={`Edit ${zone.name}`} onClick={() => onEdit(zone)} />
+                        <DeleteButton
+                          label={`Hapus ${zone.name}`}
+                          onClick={() => onDelete(zone)}
+                        />
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))
