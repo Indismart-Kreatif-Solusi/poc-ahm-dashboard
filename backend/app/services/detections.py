@@ -25,7 +25,7 @@ from sqlmodel import col
 
 from app.config import settings
 from app.core.errors import AppError
-from app.core.time import iso_rfc3339, to_wib, wib_day
+from app.core.time import iso_rfc3339, to_wib, wib_day, wib_day_bounds
 from app.models import Camera, Detection, Zone
 from app.schemas.detections import DetectionExportQuery, DetectionListQuery
 from app.services.master import zone_type_label
@@ -117,12 +117,14 @@ def _item(row: Row, media_base_url: str) -> dict:
 def _filters(
     session: Session,
     query: DetectionExportQuery,
-    start: datetime,
+    start: datetime | None,
     end: datetime,
     before_sql: Callable[[], None] | None = None,
 ) -> list[ColumnElement[bool]]:
     detected_at = col(Detection.detected_at)
-    filters: list[ColumnElement[bool]] = [detected_at >= start, detected_at < end]
+    filters: list[ColumnElement[bool]] = [detected_at < end]
+    if start is not None:
+        filters.append(detected_at >= start)
     if query.zone_id is not None:
         if before_sql is not None:
             before_sql()
@@ -146,6 +148,27 @@ def _filters(
     if query.q is not None:
         filters.append(_search_filter(query.q))
     return filters
+
+
+def _list_filters(
+    session: Session, query: DetectionListQuery, as_of: datetime, anchor: datetime | None = None
+) -> list[ColumnElement[bool]]:
+    """Filters for a list. Without dates it covers the WIB day of ``anchor``, or
+    else of the newest match, so the latest event stays visible after midnight."""
+    start, end = detection_date_bounds(query, as_of)
+    if query.start_date is not None:
+        return _filters(session, query, start, end)
+    detected_at = col(Detection.detected_at)
+    filters = _filters(session, query, None, end)
+    if anchor is None:
+        newest = select(detected_at).select_from(Detection)
+        if query.q is not None:
+            newest = newest.join(Camera, _CAMERA_JOIN)
+        anchor = session.scalar(newest.where(*filters).order_by(detected_at.desc()).limit(1))
+    if anchor is not None:
+        start, day_end = wib_day_bounds(wib_day(anchor))
+        end = min(day_end, end)
+    return [*filters, detected_at >= start, detected_at < end]
 
 
 def _ordered_rows(
@@ -201,8 +224,7 @@ def _list_cursor(
     cursor = _read_cursor(query.cursor, signing_key, scope) if query.cursor is not None else None
     if cursor is not None:
         as_of = cursor.as_of
-    start, end = detection_date_bounds(query, as_of)
-    filters = _filters(session, query, start, end)
+    filters = _list_filters(session, query, as_of, cursor.detected_at if cursor is not None else None)
     if cursor is not None:
         key = tuple_(col(Detection.detected_at), col(Detection.id))
         boundary = tuple_(literal(cursor.detected_at), literal(cursor.id))
@@ -232,8 +254,7 @@ def list_detections(
     if query.pagination == "cursor":
         return _list_cursor(session, query, as_of=as_of, media_base_url=media_base_url)
 
-    start, end = detection_date_bounds(query, as_of)
-    filters = _filters(session, query, start, end)
+    filters = _list_filters(session, query, as_of)
     count = select(func.count()).select_from(Detection)
     if query.q is not None:
         count = count.join(Camera, _CAMERA_JOIN)

@@ -41,7 +41,8 @@ def detection_list(
 ) -> dict:
     """Riwayat deteksi berpaginasi. Zona mengikuti catatan saat deteksi,
     bukan penempatan kamera saat ini. Tanpa tanggal, gunakan hari ini (WIB)
-    hingga waktu request. Untuk rentang kustom, kirim kedua tanggal.
+    hingga waktu request; bila belum ada yang cocok hari ini, gunakan hari
+    terakhir yang punya data cocok. Untuk rentang kustom, kirim kedua tanggal.
 
     `people_flow` memiliki `direction`; `violation_type` dan kedua URL media
     bernilai `null`. `safe_zone_violation` memiliki `violation_type` dan

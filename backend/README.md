@@ -160,8 +160,11 @@ writer lain.
   transaksinya yang masih terbuka selesai sebelum upgrade. Trigger barunya
   membutuhkan lock pada `detections` dengan batas tunggu 5 detik. Tahan
   rilis bila jeda itu tidak dapat dipastikan.
-- Untuk setiap upgrade yang memasang `c6zone0001` atau `live0001`, kegagalan
-  pada batas tunggu lock 5 detik menghentikan startup sebelum Uvicorn.
+- `violidx0001` menahan penulisan ke `detections` selama index pelanggaran
+  dibuat (sekitar 1 detik per 1,5 juta baris); pembacaan tetap berjalan.
+- Untuk setiap upgrade yang memasang `c6zone0001`, `live0001`, atau
+  `violidx0001`, kegagalan pada batas tunggu lock 5 detik menghentikan startup
+  sebelum Uvicorn.
   Compose dapat mencoba ulang otomatis (`restart: unless-stopped`), dan
   probe deploy yang gagal tidak melakukan rollback. Pemilik rilis harus menahan
   promosi dan menghentikan container backend yang gagal untuk menahan
@@ -231,9 +234,11 @@ writer lain.
 ### Riwayat deteksi (D1)
 
 - Tanpa tanggal, daftar memakai hari ini WIB hingga sebelum waktu request.
-  Untuk histori, kirim `start_date` dan `end_date` bersama (`YYYY-MM-DD`),
-  maksimal 90 tanggal inklusif. Zona mengikuti event, bukan zona kamera
-  saat ini; kamera dan zona nonaktif tetap dapat difilter.
+  Bila belum ada yang cocok dengan filter hari ini, daftar dan `meta.total`
+  memakai hari terakhir yang punya data cocok; lihat `detected_at` sebelum
+  menulis "hari ini". Untuk rentang pasti, kirim `start_date` dan `end_date`
+  bersama (`YYYY-MM-DD`), maksimal 90 tanggal inklusif. Zona mengikuti event,
+  bukan zona kamera saat ini; kamera dan zona nonaktif tetap dapat difilter.
 - `q` mencari potongan nama kamera secara literal (abaikan kapitalisasi),
   ID numerik, atau kode `CE-<id>` / `SZ-<id>`. Gunakan `sort=detected_at`
   untuk urutan terlama; default `-detected_at`. ID memecah seri waktu dalam
@@ -244,7 +249,8 @@ writer lain.
   kosong. Angka itu berlaku per request. Insert/delete di antara request
   dapat menggeser halaman sehingga baris bisa berulang atau terlewat.
 - `has_snapshot` memeriksa key snapshot asli, bukan thumbnail. Untuk
-  menghitung seluruh pelanggaran hari ini, jangan kirim filter ini.
+  menghitung seluruh pelanggaran hari ini, kirim tanggal hari ini tanpa filter
+  ini.
 - Untuk navigasi berurutan, mulai dengan `?pagination=cursor&per_page=10`.
   Mode ini mengembalikan `meta.per_page` dan `meta.next_cursor` (token opak
   atau `null` saat habis), tanpa nomor halaman atau total. Untuk melanjutkan,
@@ -265,7 +271,8 @@ writer lain.
 
 - `GET /api/v1/detections/export` menerima filter dan sort D1, bukan parameter
   pagination (`page`, `per_page`, `pagination`, `cursor`). Tanpa tanggal, ekspor
-  memakai hari ini WIB; rentang eksplisit tetap maksimal 90 tanggal inklusif.
+  selalu memakai hari ini WIB, meski D1 sedang menampilkan hari sebelumnya;
+  rentang eksplisit tetap maksimal 90 tanggal inklusif.
 - Unduhan `history-deteksi_<start>_<end>.csv` berisi seluruh hasil filter
   dalam UTF-8 dengan BOM. Hasil kosong tetap memuat header. Sel nama zona
   atau kamera yang berisiko terbaca sebagai formula diberi awalan `Teks: `.

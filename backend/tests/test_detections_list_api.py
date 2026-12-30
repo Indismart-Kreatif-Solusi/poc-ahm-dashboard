@@ -61,6 +61,57 @@ def test_d1_uses_wib_dates_and_excludes_the_request_cutoff(
     ]
 
 
+def test_d1_without_dates_lists_the_latest_day_with_a_match(
+    viewer_client, zone_factory, camera_factory, detection_factory
+):
+    zone = zone_factory()
+    camera = camera_factory(zone, name="Kamera Ramp")
+    other = camera_factory(zone, name="Kamera Blok")
+
+    def violation(at, on=camera):
+        return detection_factory(
+            zone, on, detected_at=datetime.fromisoformat(at), kind="safe_zone_violation",
+            direction=None, violation_type="restricted_zone",
+        ).id
+
+    violation("2026-11-13T23:59:59.999999+07:00")
+    first = violation("2026-11-14T00:00:00+07:00")
+    last = violation("2026-11-14T23:59:59.999999+07:00")
+    newer_elsewhere = violation("2026-11-15T10:00:00+07:00", other)
+    flow = detection_factory(zone, camera, detected_at=_EVENT_TIME).id
+    violation("2026-11-16T16:35:02.123457+07:00")
+    params = {"type": "safe_zone_violation"}
+
+    assert _ids(viewer_client) == [flow]
+    assert _ids(viewer_client, **params) == [newer_elsewhere]
+    for match in ({"camera_id": camera.id}, {"q": "ramp"}):
+        data, meta = _history(viewer_client, **params, **match, per_page=1)
+        assert [row["id"] for row in data] == [last]
+        assert meta == {"page": 1, "per_page": 1, "total": 2, "total_pages": 2}
+        assert _ids(viewer_client, **params, **match, sort="detected_at") == [first, last]
+    today = {"start_date": "2026-11-16", "end_date": "2026-11-16"}
+    assert _ids(viewer_client, **params, **today) == []
+
+
+def test_d1_cursor_without_dates_stays_on_the_day_it_started(
+    viewer_client, zone_factory, camera_factory, detection_factory
+):
+    zone = zone_factory()
+    camera = camera_factory(zone)
+    detection_factory(zone, camera, detected_at=_EVENT_TIME - timedelta(days=3))
+    older = detection_factory(zone, camera, detected_at=_EVENT_TIME - timedelta(days=2))
+    newer = detection_factory(zone, camera, detected_at=older.detected_at + timedelta(hours=1))
+    params = {"pagination": "cursor", "per_page": 1}
+    data, meta = _history(viewer_client, **params)
+    assert [row["id"] for row in data] == [newer.id]
+
+    # A late row for today must not move a walk that is already under way.
+    detection_factory(zone, camera, detected_at=_EVENT_TIME)
+    data, meta = _history(viewer_client, **params, cursor=meta["next_cursor"])
+    assert [row["id"] for row in data] == [older.id]
+    assert meta["next_cursor"] is None
+
+
 @pytest.mark.parametrize(
     ("params", "field"),
     [
