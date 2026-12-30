@@ -59,9 +59,7 @@ def spans(start: datetime, end: datetime) -> list[Span]:
     return result
 
 
-def _active_zones(
-    zone_id: int | None, floor_id: int | None = None, zone_ids: list[int] | None = None
-) -> tuple[str, dict]:
+def _active_zones(zone_id: int | None, floor_id: int | None = None) -> tuple[str, dict]:
     query, params = "SELECT id FROM zones WHERE is_active", {}
     if zone_id is not None:
         query += " AND id = :zone_id"
@@ -69,10 +67,23 @@ def _active_zones(
     if floor_id is not None:
         query += " AND floor_id = :floor_id"
         params["floor_id"] = floor_id
-    if zone_ids is not None:
-        query += " AND id = ANY(:zone_ids)"
-        params["zone_ids"] = zone_ids
     return query, params
+
+
+def first_crossings(session: Session, *, zone_id: int | None = None) -> dict[int, datetime]:
+    """When each active zone first recorded a crossing; zones that never did are absent."""
+    active, params = _active_zones(zone_id)
+    # One index lookup per zone; a MIN per zone would read the whole table.
+    stmt = text(f"""
+SELECT zone.id, first.detected_at
+FROM ({active}) AS zone
+CROSS JOIN LATERAL (
+    SELECT detected_at FROM detections
+    WHERE kind = 'people_flow' AND zone_id = zone.id
+    ORDER BY detected_at LIMIT 1
+) AS first
+""")
+    return {zone: at.astimezone(UTC) for zone, at in session.execute(stmt, params)}
 
 
 def load_flows(
@@ -83,12 +94,11 @@ def load_flows(
     step: timedelta = HOUR,
     zone_id: int | None = None,
     floor_id: int | None = None,
-    zone_ids: list[int] | None = None,
 ) -> dict[int, list[Flow]]:
     """Ascending buckets per active zone, or under ``AREA`` for all of them together."""
     if not ranges:
         return {}
-    active, params = _active_zones(zone_id, floor_id, zone_ids)
+    active, params = _active_zones(zone_id, floor_id)
     params["step"] = step
     scope = "zone_id" if by_zone else str(AREA)
     # Joining a list of days instead makes PostgreSQL scan the whole table.

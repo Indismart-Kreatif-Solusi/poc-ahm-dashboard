@@ -380,18 +380,21 @@ mengandung detik, tanpa menggeser instan.
   ditolak. P1/P2 menerima `zone_id` untuk zona aktif; P3 selalu mencakup
   semua zona aktif.
 - Forecast dihitung saat dibaca dari histori sebelum tanggal target; data
-  terlambat bisa merevisi hasil lampau. Tiap zona memakai hari contohnya
-  sendiri: empat hari yang sama pada pekan-pekan sebelumnya, atau hari yang
-  terekam dalam 7 hari terakhir bila belum lengkap. P1/P2 semua area
-  menjumlahkan rata-rata `IN − OUT` semua zona sejak 00:00, ditambah rata-rata
-  orang yang sudah ada sebelum hari itu dimulai, dengan batas 0 hanya pada
-  totalnya. Rata-rata terakhir hanya mencakup zona yang punya prediksi, dan
-  hanya hari sejak semua zona itu sudah terekam.
-- Zona tanpa hari contoh tidak mengosongkan prediksi total. Puncak total P1
-  dan prediksi/pita P2 bernilai `null` hanya bila tidak ada zona dalam cakupan
-  yang punya hari contoh. Periksa `zones_over_threshold.forecasted_zones` untuk
-  cakupan sampel. P3 tetap memuat semua zona aktif; tanpa forecast, puncak,
-  utilisasi prediksi, dan statusnya `null`, bukan `safe`.
+  terlambat bisa merevisi hasil lampau. Hari contoh tiap zona adalah empat hari
+  yang sama pada pekan-pekan sebelumnya, atau hari-hari dalam 7 hari terakhir
+  bila zona belum mencatat selama 28 hari. Hari tanpa kejadian berarti zona
+  kosong dan ikut dihitung; hari sebelum kejadian pertama zona diabaikan.
+  P1/P2 semua area menjumlahkan rata-rata `IN − OUT` tiap zona sejak 00:00,
+  ditambah rata-rata orang yang sudah ada sebelum hari itu dimulai, dengan
+  batas 0 hanya pada totalnya. Rata-rata terakhir hanya mencakup hari sejak
+  semua zona itu mulai mencatat.
+- Zona yang belum pernah mencatat sebelum tanggal target tidak mengosongkan
+  prediksi total. Puncak total P1 dan prediksi/pita P2 bernilai `null` hanya
+  bila tidak ada zona dalam cakupan yang pernah mencatat. Periksa
+  `zones_over_threshold.forecasted_zones` untuk cakupannya. P3 tetap memuat
+  semua zona aktif; tanpa forecast, puncak, utilisasi prediksi, dan statusnya
+  `null`, bukan `safe`. Zona yang lama sepi diprediksi 0 dengan status `safe`.
+  Kamera yang mati seharian juga terbaca sebagai zona kosong.
 - **P2** hanya menerima `granularity=hour`, bukan `30m`. Tiap titik adalah isi
   pada **akhir jam**; untuk jam berjalan, `actual` adalah isi saat request.
   `actual` sama dengan `occupancy` O3 per jam dan `null` untuk jam yang belum

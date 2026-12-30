@@ -48,6 +48,44 @@ def test_no_matching_or_fallback_history_returns_none():
     assert forecast_profile(_TARGET, history) is None
 
 
+def test_sample_days_need_all_four_weekdays_or_use_the_last_week():
+    for usable, expected in (
+        ((28, 21, 14, 7, 1), [7, 14, 21, 28]),
+        ((21, 14, 7, 3, 1), [1, 3, 7]),
+        ((14, 8), []),
+    ):
+        days = {_TARGET - timedelta(days=offset) for offset in usable}
+        assert predictions._sample_days(_TARGET, days) == [
+            _TARGET - timedelta(days=offset) for offset in expected
+        ]
+
+
+def test_only_the_sample_days_and_the_day_before_each_are_read(monkeypatch: pytest.MonkeyPatch):
+    midnight = datetime(2026, 11, 15, 17, tzinfo=UTC)  # 00:00 WIB on the target day
+
+    def read(oldest: int, newest: int) -> tuple[datetime, datetime, datetime]:
+        start = midnight - timedelta(days=oldest + 1)
+        return start, start, midnight - timedelta(days=newest - 1)
+
+    first = {1: midnight - timedelta(days=40)}
+    reads = []
+    monkeypatch.setattr(predictions, "first_crossings", lambda *_args, **_kwargs: first)
+    monkeypatch.setattr(
+        predictions, "load_flows",
+        lambda _session, ranges, *, by_zone, **_kwargs: reads.append((by_zone, ranges)) or {},
+    )
+    weekly = [read(days, days) for days in (28, 21, 14, 7)]
+    with Session() as session:
+        assert predictions.load_forecast(session, day=_TARGET).by_zone == {1: (0,) * 24}
+        assert reads == [(True, weekly), (False, weekly)]
+
+        # A zone that is two days old adds those days; the area needs nothing else.
+        first[2] = midnight - timedelta(days=2)
+        reads.clear()
+        predictions.load_forecast(session, day=_TARGET)
+        assert reads == [(True, [*weekly, read(2, 1)]), (False, [read(2, 1)])]
+
+
 def _load_forecast(
     monkeypatch: pytest.MonkeyPatch, day: date, flows: dict[datetime, dict[int, tuple[int, int]]]
 ) -> ForecastDay:
@@ -62,7 +100,12 @@ def _load_forecast(
                 rows.setdefault(scope, []).append(Flow(start, ins, outs, level, level, 0))
         return rows
 
+    first: dict[int, datetime] = {}
+    for start, counts in flows.items():
+        for zone in counts:
+            first.setdefault(zone, start)
     monkeypatch.setattr(predictions, "load_flows", load_flows)
+    monkeypatch.setattr(predictions, "first_crossings", lambda *_args, **_kwargs: first)
     with Session() as session:
         return predictions.load_forecast(session, day=day)
 
@@ -92,7 +135,9 @@ def test_forecast_aligns_wib_slots_across_offset_change(monkeypatch: pytest.Monk
         datetime(1948, 5, 3, 17, tzinfo=UTC),
         datetime(1948, 5, 3, 18, tzinfo=UTC),
     )
-    assert forecast.by_zone == {1: (0,) + (5,) * 23}
+    # Apr 30, May 2 and May 3 count; May 1 starts at 00:30. Its 99 people are still inside
+    # at 01:00 on May 2, then that quiet day is empty: (0 + 99 + 0) / 3, (7 + 0 + 3) / 3.
+    assert forecast.by_zone == {1: (33,) + (3,) * 23}
 
 
 def test_forecast_rejects_history_with_an_extra_wib_slot(monkeypatch: pytest.MonkeyPatch):

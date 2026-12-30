@@ -240,7 +240,7 @@ def test_empty_database_has_zero_actuals_without_forecasts(viewer_client):
     assert all(p["predicted"] is p["lower"] is p["upper"] is None for p in data["series"])
 
 
-def test_recent_fallback_keeps_zero_occupancy_but_skips_days_without_flow(
+def test_recent_fallback_counts_quiet_days_as_empty(
     viewer_client, zone_factory, camera_factory, detection_factory, session
 ):
     zone = zone_factory()
@@ -255,8 +255,56 @@ def test_recent_fallback_keeps_zero_occupancy_but_skips_days_without_flow(
 
     assert get_data(viewer_client, TIMESERIES)["series"][9] == {
         "bucket_start": "2026-03-15T09:00:00+07:00", "actual": 0,
-        "predicted": 5, "lower": 5, "upper": 5,
+        "predicted": 1, "lower": 1, "upper": 1,  # 10 people on one of seven days
     }
+
+
+@pytest.mark.parametrize("stray", [False, True])
+def test_quiet_weekday_counts_as_empty_with_or_without_a_stray_crossing(
+    viewer_client, zone_factory, camera_factory, detection_factory, stray
+):
+    zone = zone_factory()
+    camera = camera_factory(zone)
+    for days_ago, count in ((28, 8), (21, 8), (7, 8), (1, 40)):
+        for _ in range(count):
+            detection_factory(zone, camera, detected_at=at(8, 30, days_ago=days_ago), direction="IN")
+            detection_factory(zone, camera, detected_at=at(10, 30, days_ago=days_ago), direction="OUT")
+    if stray:
+        detection_factory(zone, camera, detected_at=at(22, days_ago=14), direction="IN")
+        detection_factory(zone, camera, detected_at=at(22, 5, days_ago=14), direction="OUT")
+
+    assert get_data(viewer_client, TIMESERIES)["series"][8]["predicted"] == 6
+
+
+def test_new_zone_ignores_days_before_its_first_crossing(
+    viewer_client, zone_factory, camera_factory, detection_factory
+):
+    zone = zone_factory()
+    camera = camera_factory(zone)
+    for _ in range(10):
+        detection_factory(zone, camera, detected_at=at(8, 30, days_ago=3), direction="IN")
+        detection_factory(zone, camera, detected_at=at(10, 30, days_ago=3), direction="OUT")
+
+    assert get_data(viewer_client, TIMESERIES)["series"][8]["predicted"] == 3
+    first_day = {"date": (DAY - timedelta(days=3)).isoformat()}
+    assert {p["predicted"] for p in get_data(viewer_client, TIMESERIES, **first_day)["series"]} == {None}
+    assert get_data(viewer_client, SUMMARY, **first_day)["predicted_peak"] is None
+
+
+def test_zone_quiet_for_weeks_is_forecast_empty(
+    viewer_client, zone_factory, camera_factory, detection_factory
+):
+    zone = zone_factory()
+    camera = camera_factory(zone)
+    detection_factory(zone, camera, detected_at=at(8, 30, days_ago=40), direction="IN")
+    detection_factory(zone, camera, detected_at=at(10, 30, days_ago=40), direction="OUT")
+
+    summary = get_data(viewer_client, SUMMARY)
+    assert summary["zones_over_threshold"]["forecasted_zones"] == 1
+    assert summary["predicted_peak"]["count"] == 0
+    assert [p["predicted"] for p in get_data(viewer_client, TIMESERIES)["series"]] == [0] * 24
+    row, = get_data(viewer_client, ZONES)
+    assert (row["status"], row["predicted_utilization_pct"]) == ("safe", 0.0)
 
 
 def test_actuals_use_exclusive_cutoffs_and_the_events_zone(
@@ -566,7 +614,7 @@ def test_area_with_one_zone_matches_its_zone_filter(
     assert max(p["predicted"] for p in area) > 0
 
 
-def test_area_forecast_ignores_people_from_zones_without_a_forecast(
+def test_area_forecast_fades_a_zone_that_stopped_recording(
     viewer_client, zone_factory, camera_factory, detection_factory
 ):
     day, stopped = zone_factory(name="Siang"), zone_factory(name="Malam")
@@ -574,7 +622,7 @@ def test_area_forecast_ignores_people_from_zones_without_a_forecast(
     events = []
     for weeks in (1, 2, 3, 4):
         events += [(day, cam_day, at(7, days_ago=7 * weeks), "IN", 8), (day, cam_day, at(17, days_ago=7 * weeks), "OUT", 8)]
-    # Night shifts until 10 days ago: too old for a forecast, yet inside three weekly samples.
+    # Night shifts until 10 days ago: inside three of the four weekly samples.
     for days in range(10, 30):
         events += [(stopped, cam_stopped, at(6, days_ago=days), "OUT", 4), (stopped, cam_stopped, at(22, days_ago=days), "IN", 4)]
     for zone, camera, stamp, direction, count in events:
@@ -582,5 +630,5 @@ def test_area_forecast_ignores_people_from_zones_without_a_forecast(
             detection_factory(zone, camera, detected_at=stamp, direction=direction)
 
     predicted = [p["predicted"] for p in get_data(viewer_client, TIMESERIES)["series"]]
-    assert predicted == [0] * 7 + [8] * 10 + [0] * 7
-    assert get_data(viewer_client, SUMMARY)["zones_over_threshold"]["forecasted_zones"] == 1
+    assert predicted == [3] * 6 + [0] + [8] * 10 + [0] * 5 + [3] * 2
+    assert get_data(viewer_client, SUMMARY)["zones_over_threshold"]["forecasted_zones"] == 2

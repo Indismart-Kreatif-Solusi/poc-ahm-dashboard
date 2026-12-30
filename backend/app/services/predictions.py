@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from fractions import Fraction
@@ -23,7 +23,9 @@ from app.services.people_flow import (
     HOUR,
     WINDOW,
     Flow,
+    Span,
     counts_at,
+    first_crossings,
     load_flows,
     spans,
 )
@@ -56,30 +58,30 @@ def _wib_slot(bucket: datetime) -> tuple[int, int, int, int]:
     return local.hour, local.minute, local.second, local.fold
 
 
-def _samples(day: date, history: Mapping[date, tuple[int, ...]]) -> list[tuple[int, ...]]:
-    """Four matching weekdays, or whatever the last seven days recorded."""
-    samples = [history[d] for d in _lookback_days(day, _WEEKLY_OFFSETS) if d in history]
-    if len(samples) != len(_WEEKLY_OFFSETS):
-        samples = [history[d] for d in _lookback_days(day, _DAILY_OFFSETS) if d in history]
-    return samples
+def _sample_days(day: date, usable: Collection[date]) -> list[date]:
+    """Four matching weekdays, or the usable days among the last seven."""
+    weekly = [d for d in _lookback_days(day, _WEEKLY_OFFSETS) if d in usable]
+    if len(weekly) == len(_WEEKLY_OFFSETS):
+        return weekly
+    return [d for d in _lookback_days(day, _DAILY_OFFSETS) if d in usable]
 
 
 def forecast_profile(
     day: date, history: Mapping[date, tuple[int, ...]]
 ) -> tuple[int, ...] | None:
     """Average complete, target-aligned snapshots for one zone."""
-    samples = _samples(day, history)
+    samples = [history[d] for d in _sample_days(day, history)]
     if not samples:
         return None
     return tuple(map(round, _means(samples)))
 
 
-def _means(samples: Sequence[tuple[int, ...]]) -> list[Fraction]:
+def _means(samples: Collection[tuple[int, ...]]) -> list[Fraction]:
     return [Fraction(sum(values), len(samples)) for values in zip(*samples, strict=True)]
 
 
 class _History(NamedTuple):
-    """End-of-hour snapshots of the sample days that recorded any flow."""
+    """End-of-hour snapshots of the sample days; a day without flow counts too."""
 
     counts: dict[date, tuple[int, ...]]  # people inside
     nets: dict[date, tuple[int, ...]]  # IN - OUT since that day's midnight
@@ -89,38 +91,44 @@ def _history(flows: list[Flow], samples: Mapping[date, tuple[datetime, ...]]) ->
     ends = ((*sample[1:], wib_day_bounds(day)[1]) for day, sample in samples.items())
     counts = iter(counts_at(flows, chain.from_iterable(ends)))
     net_flow = {flow.start: flow.ins - flow.outs for flow in flows}
-    history = _History({}, {})
-    for day, sample in samples.items():
-        day_counts = tuple(islice(counts, len(sample)))
-        if any(bucket in net_flow for bucket in sample):
-            history.counts[day] = day_counts
-            history.nets[day] = tuple(accumulate(net_flow.get(bucket, 0) for bucket in sample))
-    return history
+    return _History(
+        {day: tuple(islice(counts, len(sample))) for day, sample in samples.items()},
+        {
+            day: tuple(accumulate(net_flow.get(bucket, 0) for bucket in sample))
+            for day, sample in samples.items()
+        },
+    )
+
+
+def _ranges(days: Iterable[date]) -> list[Span]:
+    runs: list[tuple[datetime, datetime]] = []  # neighbouring days, read as one range
+    for start, end in map(wib_day_bounds, sorted(days)):
+        if runs and start - runs[-1][1] <= WINDOW:
+            runs[-1] = (runs[-1][0], end)
+        else:
+            runs.append((start, end))
+    return [span for run in runs for span in spans(*run)]
 
 
 def load_forecast(session: Session, *, day: date, zone_id: int | None = None) -> ForecastDay:
     buckets = tuple(_hourly_buckets(*wib_day_bounds(day)))
     target_slots = tuple(map(_wib_slot, buckets))
-    samples: dict[date, tuple[datetime, ...]] = {}
-    runs: list[tuple[datetime, datetime]] = []  # neighbouring samples, read as one range
+    usable: dict[date, tuple[datetime, ...]] = {}
     for sample_day in sorted({
         *_lookback_days(day, _WEEKLY_OFFSETS), *_lookback_days(day, _DAILY_OFFSETS),
     }):
-        start, end = wib_day_bounds(sample_day)
-        sample = tuple(_hourly_buckets(start, end))
-        if tuple(map(_wib_slot, sample)) != target_slots:
-            continue
-        samples[sample_day] = sample
-        if runs and start - runs[-1][1] <= WINDOW:
-            runs[-1] = (runs[-1][0], end)
-        else:
-            runs.append((start, end))
-    ranges = [span for run in runs for span in spans(*run)]
+        sample = tuple(_hourly_buckets(*wib_day_bounds(sample_day)))
+        if tuple(map(_wib_slot, sample)) == target_slots:
+            usable[sample_day] = sample
 
-    zones = {
-        zone: _history(flows, samples)
-        for zone, flows in load_flows(session, ranges, by_zone=True, zone_id=zone_id).items()
-    }
+    first = first_crossings(session, zone_id=zone_id)
+    samples: dict[int, dict[date, tuple[datetime, ...]]] = {}
+    for zone, at in first.items():
+        days = _sample_days(day, [d for d in usable if d >= wib_day(at)])
+        samples[zone] = {d: usable[d] for d in sorted(days)}
+
+    flows = load_flows(session, _ranges(set().union(*samples.values())), by_zone=True, zone_id=zone_id)
+    zones = {zone: _history(flows.get(zone, []), days) for zone, days in samples.items()}
     by_zone = {
         zone: profile
         for zone, history in zones.items()
@@ -131,23 +139,17 @@ def load_forecast(session: Session, *, day: date, zone_id: int | None = None) ->
 
     # Zones average the net flow of their own sample days, so a new camera counts in
     # full. People already inside at midnight belong to these zones as a whole; average
-    # them only over days on which every one of the zones had started recording.
-    area = _history(
-        load_flows(session, ranges, by_zone=False, zone_ids=list(by_zone))[AREA], samples
-    )
-    since = max(min(zones[zone].nets) for zone in by_zone)
-    already_inside = {
-        sample_day: tuple(
-            count - net for count, net in zip(counts, area.nets[sample_day], strict=True)
-        )
-        for sample_day, counts in area.counts.items()
-        if sample_day >= since
-    }
-    parts = [*(zones[zone].nets for zone in by_zone), already_inside]
-    total = tuple(
-        max(round(sum(values)), 0)
-        for values in zip(*(_means(_samples(day, part)) for part in parts), strict=True)
-    )
+    # them only over the newest zone's sample days, when all of the zones were recording.
+    # Zones without a forecast have no crossings in that range.
+    shared = samples[max(by_zone, key=first.__getitem__)]
+    area_flows = load_flows(session, _ranges(shared), by_zone=False, zone_id=zone_id)
+    area = _history(area_flows.get(AREA, []), shared)
+    already_inside = [
+        tuple(count - net for count, net in zip(area.counts[d], area.nets[d], strict=True))
+        for d in shared
+    ]
+    parts = [*(zones[zone].nets.values() for zone in by_zone), already_inside]
+    total = tuple(max(round(sum(values)), 0) for values in zip(*map(_means, parts), strict=True))
     return ForecastDay(buckets, by_zone, total)
 
 

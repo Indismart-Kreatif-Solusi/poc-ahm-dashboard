@@ -14,6 +14,7 @@ from app.services.people_flow import (
     WINDOW,
     Flow,
     counts_at,
+    first_crossings,
     hour_start,
     load_flows,
     load_peaks,
@@ -58,6 +59,22 @@ def test_load_flows_excludes_gaps_cutoff_inactive_zones_and_violations(
         AREA: [Flow(first + HOUR, 3, 1, 0, 2, 2), Flow(at(1), 0, 1, 1, 1, 0)],
     }
     assert load_flows(session, ranges, by_zone=True, zone_id=other.id).keys() == {other.id}
+
+
+def test_first_crossings_skip_violations_inactive_and_silent_zones(
+    session, zone_factory, camera_factory, detection_factory
+):
+    zone, silent, inactive = zone_factory(), zone_factory(), zone_factory(is_active=False)
+    camera = camera_factory(zone)
+    detection_factory(
+        zone, camera, detected_at=at(5), kind="safe_zone_violation",
+        direction=None, violation_type="restricted_zone",
+    )
+    for place, stamp, direction in ((zone, at(9), "OUT"), (zone, at(7), "IN"), (inactive, at(6), "IN")):
+        detection_factory(place, camera, detected_at=stamp, direction=direction)
+
+    assert first_crossings(session) == {zone.id: at(7)}
+    assert first_crossings(session, zone_id=silent.id) == {}
 
 
 def test_missed_exits_fade_once_the_lowest_point_moves(
