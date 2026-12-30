@@ -4,8 +4,8 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.services import predictions
-from app.services.people_flow import BucketFlows
-from app.services.predictions import ForecastDay, forecast_profile, total_profile
+from app.services.people_flow import AREA, Flow
+from app.services.predictions import ForecastDay, forecast_profile
 
 _TARGET = date(2026, 11, 16)
 
@@ -48,27 +48,26 @@ def test_no_matching_or_fallback_history_returns_none():
     assert forecast_profile(_TARGET, history) is None
 
 
-def test_total_profile_requires_every_zone_and_preserves_hourly_shape():
-    forecast = ForecastDay(
-        (datetime(2026, 11, 16, 2, tzinfo=UTC), datetime(2026, 11, 16, 3, tzinfo=UTC)),
-        {1: (10, 2), 2: (3, 8)},
-    )
-
-    assert total_profile(forecast, [1, 2]) == (13, 10)
-    assert total_profile(forecast, [1, 3]) is None
-    assert total_profile(forecast, []) is None
-
-
 def _load_forecast(
-    monkeypatch: pytest.MonkeyPatch, day: date, flows: BucketFlows
+    monkeypatch: pytest.MonkeyPatch, day: date, flows: dict[datetime, dict[int, tuple[int, int]]]
 ) -> ForecastDay:
     # PostgreSQL aggregation is tested separately; these are its returned rows.
-    monkeypatch.setattr(predictions, "load_bucket_flows", lambda *_args, **_kwargs: flows)
+    def load_flows(*_args, by_zone: bool, **_kwargs) -> dict[int, list[Flow]]:
+        rows: dict[int, list[Flow]] = {}
+        levels: dict[int, int] = {}
+        for start, counts in flows.items():
+            for zone, (ins, outs) in counts.items():
+                scope = zone if by_zone else AREA
+                level = levels[scope] = levels.get(scope, 0) + ins - outs
+                rows.setdefault(scope, []).append(Flow(start, ins, outs, level, level, 0))
+        return rows
+
+    monkeypatch.setattr(predictions, "load_flows", load_flows)
     with Session() as session:
         return predictions.load_forecast(session, day=day)
 
 
-def test_forecast_snapshots_keep_raw_net_and_include_net_zero_flow_days(
+def test_forecast_counts_from_the_lowest_point_and_keeps_net_zero_days(
     monkeypatch: pytest.MonkeyPatch,
 ):
     forecast = _load_forecast(monkeypatch, _TARGET, {
@@ -78,7 +77,7 @@ def test_forecast_snapshots_keep_raw_net_and_include_net_zero_flow_days(
         datetime(2026, 11, 15, 16, tzinfo=UTC): {2: (1, 1)},  # 23:00 WIB
     })
 
-    assert forecast.by_zone == {1: (0, 0, 0) + (1,) * 21, 2: (0,) * 24}
+    assert forecast.by_zone == {1: (0, 0, 2) + (4,) * 21, 2: (0,) * 24}
 
 
 def test_forecast_aligns_wib_slots_across_offset_change(monkeypatch: pytest.MonkeyPatch):

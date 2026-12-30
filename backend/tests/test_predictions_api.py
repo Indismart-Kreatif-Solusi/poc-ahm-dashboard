@@ -92,7 +92,8 @@ def test_site_peak_uses_simultaneous_zone_values(
         "series": [
             {
                 "bucket_start": f"2026-03-15T{hour:02d}:00:00+07:00",
-                "actual": 0 if hour <= 16 else None,
+                # 10 people from yesterday until its 09:00 leaves the window.
+                "actual": None if hour > 16 else 0 if hour > 8 else 10,
                 "predicted": predicted, "lower": lower, "upper": upper,
             }
             for hour, (predicted, lower, upper) in enumerate(bands)
@@ -172,7 +173,10 @@ def test_partial_forecasts_keep_actuals_and_known_zones(
 
     summary = get_data(viewer_client, SUMMARY)
     assert summary["capacity"] == 11
-    assert summary["predicted_peak"] is None
+    # The area total has its own history, even while one zone has none.
+    assert summary["predicted_peak"] == {
+        "count": 1, "at": "2026-03-15T09:00:00+07:00", "utilization_pct": 9.1,
+    }
     critical = [{"id": a.id, "name": "Known", "predicted_utilization_pct": 100.0}]
     assert summary["zones_over_threshold"] == {
         "threshold_pct": 90, "count": 1, "total_zones": 2, "forecasted_zones": 1,
@@ -183,9 +187,8 @@ def test_partial_forecasts_keep_actuals_and_known_zones(
     assert series["capacity"] == 11
     assert series["series"][9] == {
         "bucket_start": "2026-03-15T09:00:00+07:00", "actual": 1,
-        "predicted": None, "lower": None, "upper": None,
+        "predicted": 1, "lower": 1, "upper": 1,
     }
-    assert all(p["predicted"] is p["lower"] is p["upper"] is None for p in series["series"])
 
     # An unknown query parameter must not turn P3 into a single-zone feed.
     known, unknown = get_data(viewer_client, ZONES, zone_id=a.id)
@@ -271,14 +274,14 @@ def test_actuals_use_exclusive_cutoffs_and_the_events_zone(
     data = get_data(viewer_client, TIMESERIES, zone_id=a.id)
     assert data["series"][15]["actual"] == 0
     assert data["series"][16] == {
-        "bucket_start": "2026-03-15T16:00:00+07:00", "actual": 1,
+        "bucket_start": "2026-03-15T16:00:00+07:00", "actual": 3,
         "predicted": 1, "lower": 1, "upper": 1,
     }
     assert data["series"][17]["actual"] is None
-    assert data["now"] == {"at": "2026-03-15T16:35:00+07:00", "actual": 3}
+    assert data["now"] == {"at": "2026-03-15T16:35:00+07:00", "actual": 5}
     old_zone, new_zone = get_data(viewer_client, ZONES)
     assert old_zone["zone"]["id"] == a.id
-    assert old_zone["current_count"] == 3
+    assert old_zone["current_count"] == 5
     assert old_zone["predicted_peak"] == {"count": 1, "at": "2026-03-15T09:00:00+07:00"}
     assert new_zone["zone"]["id"] == b.id
     assert new_zone["current_count"] == 0
@@ -302,8 +305,8 @@ def test_now_marker_reports_the_exact_actual_cutoff(
 @pytest.mark.parametrize(
     ("frozen_now", "generated_at", "current_count"),
     [
-        (at(0), "2026-03-15T00:00:00+07:00", 0),
-        (at(0, 15), "2026-03-15T00:15:00+07:00", 1),
+        (at(0), "2026-03-15T00:00:00+07:00", 3),
+        (at(0, 15), "2026-03-15T00:15:00+07:00", 4),
     ],
     indirect=["frozen_now"],
 )
@@ -324,7 +327,7 @@ def test_wib_day_rollover_and_historical_end_exclude_next_midnight(
     assert get_data(viewer_client, SUMMARY)["date"] == "2026-03-15"
     today = get_data(viewer_client, TIMESERIES)
     assert today["series"][0]["bucket_start"] == "2026-03-15T00:00:00+07:00"
-    assert today["series"][0]["actual"] == 0
+    assert today["series"][0]["actual"] == 3
     assert today["series"][1]["actual"] is None
     assert today["now"] == {"at": generated_at, "actual": current_count}
     assert get_data(viewer_client, ZONES)[0]["current_count"] == current_count
@@ -338,7 +341,7 @@ def test_wib_day_rollover_and_historical_end_exclude_next_midnight(
     }
     history = get_data(viewer_client, TIMESERIES, **params)
     assert history["now"] is None
-    assert [p["actual"] for p in history["series"]] == [0] + [1] * 22 + [2]
+    assert [p["actual"] for p in history["series"]] == [4] + [5] * 8 + [1] * 14 + [2]
     assert history["series"][23] == {
         "bucket_start": "2026-03-14T23:00:00+07:00", "actual": 2,
         "predicted": 4, "lower": 4, "upper": 4,
@@ -436,3 +439,110 @@ def test_out_of_range_zone_ids_return_field_details(viewer_client, path, value):
 
 def test_nonhourly_granularity_returns_field_details(viewer_client):
     assert_invalid_query(viewer_client, TIMESERIES, "granularity", "30m")
+
+
+def test_area_forecast_nets_gates_and_ignores_zones_without_history(
+    viewer_client, zone_factory, camera_factory, detection_factory
+):
+    gate_in = zone_factory(name="Masuk", capacity=10, type="entry_access")
+    gate_out = zone_factory(name="Keluar", capacity=10, type="exit_access")
+    zone_factory(name="Parkir", capacity=80)
+    cam_in, cam_out = camera_factory(gate_in), camera_factory(gate_out)
+    for zone, camera, direction, count, detected_at in (
+        (gate_in, cam_in, "IN", 6, at(7, 30, days_ago=1)),
+        (gate_out, cam_out, "OUT", 4, at(12, 30, days_ago=1)),
+        (gate_in, cam_in, "IN", 5, at(7, 30)),
+        (gate_out, cam_out, "OUT", 2, at(8, 30)),
+    ):
+        for _ in range(count):
+            detection_factory(zone, camera, detected_at=detected_at, direction=direction)
+
+    summary = get_data(viewer_client, SUMMARY)
+    assert summary["predicted_peak"] == {
+        "count": 6, "at": "2026-03-15T08:00:00+07:00", "utilization_pct": 6.0,
+    }
+    assert summary["zones_over_threshold"]["forecasted_zones"] == 2
+
+    data = get_data(viewer_client, TIMESERIES)
+    # Yesterday held 6 from 08:00 and 6 - 4 from 13:00. Those 2 stay overnight, then
+    # count as empty: today holds 5, then 5 - 2.
+    assert [p["predicted"] for p in data["series"]] == [0] * 8 + [6] * 5 + [2] * 11
+    assert [p["actual"] for p in data["series"]] == [2] * 8 + [5] + [3] * 8 + [None] * 7
+    assert data["now"]["actual"] == 3
+
+
+def test_area_forecast_keeps_each_zones_own_sample_days(
+    viewer_client, zone_factory, camera_factory, session
+):
+    settled = zone_factory(name="Lama", capacity=50)
+    added = zone_factory(name="Baru", capacity=50)
+    cam_settled, cam_added = camera_factory(settled), camera_factory(added)
+    for weeks in (1, 2, 3, 4):
+        add_entries(session, settled, cam_settled, 10, at(8, 59, days_ago=7 * weeks))
+    # The new camera has no matching weekdays yet, so its zone averages recent days.
+    for days in (1, 2):
+        add_entries(session, added, cam_added, 40, at(8, 59, days_ago=days))
+
+    assert get_data(viewer_client, SUMMARY)["predicted_peak"] == {
+        "count": 50, "at": "2026-03-15T09:00:00+07:00", "utilization_pct": 50.0,
+    }
+
+
+def test_area_forecast_counts_a_new_cameras_night_shift(
+    viewer_client, zone_factory, camera_factory, detection_factory
+):
+    day, night = zone_factory(name="Siang"), zone_factory(name="Malam")
+    cam_day, cam_night = camera_factory(day), camera_factory(night)
+    events = []
+    for weeks in (1, 2, 3, 4):
+        events += [(day, cam_day, at(8, days_ago=7 * weeks), "IN", 10), (day, cam_day, at(17, days_ago=7 * weeks), "OUT", 10)]
+    # This camera is 8 days old, so three of the area's four weekdays predate it.
+    for days in range(1, 9):
+        events += [(night, cam_night, at(6, days_ago=days), "OUT", 5), (night, cam_night, at(22, days_ago=days), "IN", 5)]
+    for zone, camera, stamp, direction, count in events:
+        for _ in range(count):
+            detection_factory(zone, camera, detected_at=stamp, direction=direction)
+
+    predicted = [p["predicted"] for p in get_data(viewer_client, TIMESERIES)["series"]]
+    assert predicted == [5] * 7 + [0] * 2 + [10] * 9 + [0] * 5 + [5]
+    assert predicted == [
+        sum(counts) for counts in zip(*(
+            [p["predicted"] for p in get_data(viewer_client, TIMESERIES, zone_id=zone.id)["series"]]
+            for zone in (day, night)
+        ), strict=True)
+    ]
+
+
+def test_area_with_one_zone_matches_its_zone_filter(
+    viewer_client, zone_factory, camera_factory, detection_factory, session
+):
+    zone = zone_factory()
+    zone_factory(name="Tanpa arus")
+    camera = camera_factory(zone)
+    detection_factory(zone, camera, detected_at=at(10, 30, days_ago=1), direction="OUT")
+    add_entries(session, zone, camera, 6, at(8, 59, days_ago=1))
+    add_entries(session, zone, camera, 9, at(20, 59, days_ago=3))
+
+    area = get_data(viewer_client, TIMESERIES)["series"]
+    assert area == get_data(viewer_client, TIMESERIES, zone_id=zone.id)["series"]
+    assert max(p["predicted"] for p in area) > 0
+
+
+def test_area_forecast_ignores_people_from_zones_without_a_forecast(
+    viewer_client, zone_factory, camera_factory, detection_factory
+):
+    day, stopped = zone_factory(name="Siang"), zone_factory(name="Malam")
+    cam_day, cam_stopped = camera_factory(day), camera_factory(stopped)
+    events = []
+    for weeks in (1, 2, 3, 4):
+        events += [(day, cam_day, at(7, days_ago=7 * weeks), "IN", 8), (day, cam_day, at(17, days_ago=7 * weeks), "OUT", 8)]
+    # Night shifts until 10 days ago: too old for a forecast, yet inside three weekly samples.
+    for days in range(10, 30):
+        events += [(stopped, cam_stopped, at(6, days_ago=days), "OUT", 4), (stopped, cam_stopped, at(22, days_ago=days), "IN", 4)]
+    for zone, camera, stamp, direction, count in events:
+        for _ in range(count):
+            detection_factory(zone, camera, detected_at=stamp, direction=direction)
+
+    predicted = [p["predicted"] for p in get_data(viewer_client, TIMESERIES)["series"]]
+    assert predicted == [0] * 8 + [8] * 10 + [0] * 6
+    assert get_data(viewer_client, SUMMARY)["zones_over_threshold"]["forecasted_zones"] == 1

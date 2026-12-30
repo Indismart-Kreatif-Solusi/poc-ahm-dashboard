@@ -8,7 +8,7 @@ from sqlalchemy import insert
 from app.core.errors import AppError
 from app.core.time import iso_wib
 from app.models import Detection, Floor
-from app.services import occupancy
+from app.services import occupancy, predictions
 from app.services.area_map import read_area_map
 from app.services.people_flow import AREA, load_peaks
 from app.services.periods import Granularity
@@ -818,7 +818,9 @@ def test_night_shift_is_counted_by_every_endpoint(
         assert [
             summary["current_count"], rows[0]["current_count"], meta["total_current"],
             series[-1]["occupancy"], floor_map["zones"][0]["current_count"],
-        ] == [expected] * 5
+            predictions.timeseries(session, as_of=as_of)["now"]["actual"],
+            predictions.zones(session, as_of=as_of)[0]["current_count"],
+        ] == [expected] * 7
         assert summary["peak"] == rows[0]["peak"] == peak
 
 

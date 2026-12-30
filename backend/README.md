@@ -380,16 +380,22 @@ mengandung detik, tanpa menggeser instan.
   ditolak. P1/P2 menerima `zone_id` untuk zona aktif; P3 selalu mencakup
   semua zona aktif.
 - Forecast dihitung saat dibaca dari histori sebelum tanggal target; data
-  terlambat bisa merevisi hasil lampau. P1 mengambil puncak dari jumlah
-  semua zona pada jam yang sama, bukan jumlah puncak per zona.
-- Jika cakupan kosong atau tidak lengkap, puncak total P1 dan prediksi/pita
-  P2 bernilai `null`. Periksa `zones_over_threshold.forecasted_zones` untuk
+  terlambat bisa merevisi hasil lampau. Tiap zona memakai hari contohnya
+  sendiri: empat hari yang sama pada pekan-pekan sebelumnya, atau hari yang
+  terekam dalam 7 hari terakhir bila belum lengkap. P1/P2 semua area
+  menjumlahkan rata-rata `IN − OUT` semua zona sejak 00:00, ditambah rata-rata
+  orang yang sudah ada sebelum hari itu dimulai, dengan batas 0 hanya pada
+  totalnya. Rata-rata terakhir hanya mencakup zona yang punya prediksi, dan
+  hanya hari sejak semua zona itu sudah terekam.
+- Zona tanpa hari contoh tidak mengosongkan prediksi total. Puncak total P1
+  dan prediksi/pita P2 bernilai `null` hanya bila tidak ada zona dalam cakupan
+  yang punya hari contoh. Periksa `zones_over_threshold.forecasted_zones` untuk
   cakupan sampel. P3 tetap memuat semua zona aktif; tanpa forecast, puncak,
   utilisasi prediksi, dan statusnya `null`, bukan `safe`.
 - **P2** hanya menerima `granularity=hour`, bukan `30m`; `actual` adalah
-  saldo tepat sebelum **awal jam** dan `null` untuk jam mendatang.
+  isi tepat sebelum **awal jam** dan `null` untuk jam mendatang.
   `now` berisi aktual hingga cutoff request untuk hari ini, atau `null`
-  untuk tanggal lampau. **P3** untuk tanggal lampau memakai saldo tepat
+  untuk tanggal lampau. **P3** untuk tanggal lampau memakai isi tepat
   sebelum tengah malam berikutnya. Deteksi tepat pada cutoff tidak ikut.
 
 ## Menambah fitur
