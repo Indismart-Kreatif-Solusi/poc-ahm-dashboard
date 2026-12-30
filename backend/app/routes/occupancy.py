@@ -43,9 +43,9 @@ def occupancy_summary(
     end_date: Annotated[IsoDate | None, Query()] = None,
     zone_id: Annotated[int | None, Query(ge=ID_MIN, le=ID_MAX)] = None,
 ) -> dict:
-    """`current_count` dan peringkat zona memakai okupansi sejak tengah malam
-    Jakarta hingga `as_of`, terlepas dari periode terpilih. `peak`, `entries`,
-    dan `exits` memakai periode terpilih hingga batas `as_of`.
+    """`current_count` dan peringkat zona memakai isi pada `as_of`, dihitung
+    dari titik tersepi 24 jam terakhir, terlepas dari periode terpilih. `peak`,
+    `entries`, dan `exits` memakai periode terpilih hingga batas `as_of`.
 
     `peak` bernilai `null` jika tidak tersedia. Persentase perubahan 15 menit
     dan perubahan jumlah masuk terhadap periode pembanding bernilai `null`
@@ -81,10 +81,13 @@ def occupancy_zones(
     zone_id: Annotated[int | None, Query(ge=ID_MIN, le=ID_MAX)] = None,
 ) -> dict:
     """Periode terpilih hanya memengaruhi `peak`, yang bernilai `null` jika
-    tidak tersedia. `current_count` dan `meta.total_current` dihitung hingga
-    `meta.as_of` sejak tengah malam Jakarta. `share_of_total_pct` memakai
-    total dalam cakupan filter, dibagi dalam satuan 0,1 poin persentase agar
-    berjumlah 100% jika total positif, atau 0% per zona jika total nol.
+    tidak tersedia. `current_count` dan `meta.total_current` adalah isi pada
+    `meta.as_of`, dihitung dari titik tersepi 24 jam terakhir. Tiap baris
+    memakai titik tersepi zonanya, sedangkan `meta.total_current` memakai titik
+    tersepi gabungan, sehingga bisa lebih kecil dari jumlah `current_count`
+    tiap baris. `share_of_total_pct` memakai jumlah baris, dibagi dalam satuan
+    0,1 poin persentase agar berjumlah 100% jika jumlahnya positif, atau 0% per
+    zona jika nol.
 
     Zona diurutkan menurut rasio okupansi terhadap kapasitas sebelum
     pembulatan (tertinggi dulu), lalu `sort_order` dan ID jika sama.
@@ -121,12 +124,11 @@ def occupancy_timeseries(
 ) -> dict:
     """`now` adalah waktu snapshot, bukan akhir periode terpilih. Bucket
     diurutkan dari awal ke akhir periode; `in` dan `out` adalah arus dalam
-    bucket. `occupancy` menjumlahkan saldo tiap zona pada akhir bucket (atau
-    saat `now` untuk bucket berjalan). Saldo dihitung ulang dari tengah
-    malam Jakarta dan nilai negatif tiap zona dianggap nol.
-    Bucket tanpa arus tetap disertakan. Pada tengah malam persis, bucket
-    reset nol ditambahkan untuk periode yang mengikuti hari ini, bukan
-    periode historis yang sudah berakhir. Offset historis Jakarta yang
+    bucket. `occupancy` adalah isi seluruh zona dalam cakupan pada akhir bucket
+    (atau saat `now` untuk bucket berjalan), dihitung dari titik tersepi 24 jam
+    terakhir. Bucket tanpa arus tetap disertakan. Pada tengah malam persis,
+    satu bucket berisi isi saat itu ditambahkan untuk periode yang mengikuti
+    hari ini, bukan periode historis yang sudah berakhir. Offset historis Jakarta yang
     bukan kelipatan menit direpresentasikan dalam UTC.
     """
     if zone_id is not None:

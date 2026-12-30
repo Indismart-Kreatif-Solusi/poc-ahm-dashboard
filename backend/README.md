@@ -319,17 +319,30 @@ mengandung detik, tanpa menggeser instan.
 
 ### Okupansi
 
-- O1/O2 `current_count` selalu menghitung sejak tengah malam WIB **hari ini**:
-  jumlahkan `max(IN − OUT, 0)` per zona aktif. Periode terpilih menentukan
-  arus dan puncak, bukan `current_count`. Filter `zone_id` membatasi cakupan
-  ke zona aktif, termasuk `meta` O2. O1 `live` tidak punya tren entri terhadap
-  periode sebelumnya; tren 15 menit tidak menyeberangi hari WIB.
+- Isi (`current_count`, `occupancy`, `peak`) adalah saldo `IN − OUT` dikurangi
+  saldo terendahnya sejak awal jam yang sama kemarin; pada 10.35, sejak kemarin
+  10.00. Saat paling sepi itu dianggap kosong, sehingga orang yang masih di
+  dalam pada 00:00 WIB tetap terhitung dan kesalahan kamera tidak menumpuk.
+  Kejadian pada waktu yang sama persis dihitung sekaligus.
+- Tiap zona memakai titik tersepinya sendiri; semua area memakai titik tersepi
+  gabungan zona aktif, karena orang bisa masuk di satu gerbang dan keluar di
+  gerbang lain. Karena itu jumlah baris O2 bisa lebih besar dari
+  `meta.total_current`; `share_of_total_pct` dibagi jumlah baris.
+- Isi bisa berbeda dari `entries − exits` hari ini bila ada orang dari kemarin.
+  Batasnya: area yang tidak pernah kosong selama 24 jam terhitung kurang
+  sebanyak jumlah orang tersedikitnya; orang yang terlewat saat keluar masih
+  terhitung sampai 25 jam; zona yang tidak pernah mencatat `OUT` menampilkan
+  semua orang yang masuk selama 24 jam terakhir.
+- Periode terpilih menentukan arus dan puncak, bukan `current_count`. Filter
+  `zone_id` membatasi cakupan ke zona aktif, termasuk `meta` O2. O1 `live`
+  tidak punya tren entri terhadap periode sebelumnya.
 - Status dari rasio sebelum pembulatan: `safe` di bawah 85%, `warning`
-  dari 85% sampai di bawah 90%, `critical` mulai 90%. Tidak ada arus atau
-  saldo awal dalam periode berarti `peak: null`; puncak terukur bisa `0`.
-- O3 menunjukkan saldo **akhir bucket** atau cutoff jika bucket belum
+  dari 85% sampai di bawah 90%, `critical` mulai 90%. `peak: null` berarti
+  tidak ada kejadian dalam periode dan isi awalnya 0; puncak terukur bisa `0`.
+- O3 menunjukkan isi pada **akhir bucket** atau cutoff jika bucket belum
   selesai. Tepat tengah malam WIB, periode yang mencakup hari ini mendapat
-  titik reset nol; periode yang sudah tutup tidak mendapat titik tambahan.
+  titik berisi isi saat itu; periode yang sudah tutup tidak mendapat titik
+  tambahan.
 
 ### Pelanggaran
 
@@ -367,16 +380,22 @@ mengandung detik, tanpa menggeser instan.
   ditolak. P1/P2 menerima `zone_id` untuk zona aktif; P3 selalu mencakup
   semua zona aktif.
 - Forecast dihitung saat dibaca dari histori sebelum tanggal target; data
-  terlambat bisa merevisi hasil lampau. P1 mengambil puncak dari jumlah
-  semua zona pada jam yang sama, bukan jumlah puncak per zona.
-- Jika cakupan kosong atau tidak lengkap, puncak total P1 dan prediksi/pita
-  P2 bernilai `null`. Periksa `zones_over_threshold.forecasted_zones` untuk
+  terlambat bisa merevisi hasil lampau. Tiap zona memakai hari contohnya
+  sendiri: empat hari yang sama pada pekan-pekan sebelumnya, atau hari yang
+  terekam dalam 7 hari terakhir bila belum lengkap. P1/P2 semua area
+  menjumlahkan rata-rata `IN − OUT` semua zona sejak 00:00, ditambah rata-rata
+  orang yang sudah ada sebelum hari itu dimulai, dengan batas 0 hanya pada
+  totalnya. Rata-rata terakhir hanya mencakup zona yang punya prediksi, dan
+  hanya hari sejak semua zona itu sudah terekam.
+- Zona tanpa hari contoh tidak mengosongkan prediksi total. Puncak total P1
+  dan prediksi/pita P2 bernilai `null` hanya bila tidak ada zona dalam cakupan
+  yang punya hari contoh. Periksa `zones_over_threshold.forecasted_zones` untuk
   cakupan sampel. P3 tetap memuat semua zona aktif; tanpa forecast, puncak,
   utilisasi prediksi, dan statusnya `null`, bukan `safe`.
 - **P2** hanya menerima `granularity=hour`, bukan `30m`; `actual` adalah
-  saldo tepat sebelum **awal jam** dan `null` untuk jam mendatang.
+  isi tepat sebelum **awal jam** dan `null` untuk jam mendatang.
   `now` berisi aktual hingga cutoff request untuk hari ini, atau `null`
-  untuk tanggal lampau. **P3** untuk tanggal lampau memakai saldo tepat
+  untuk tanggal lampau. **P3** untuk tanggal lampau memakai isi tepat
   sebelum tengah malam berikutnya. Deteksi tepat pada cutoff tidak ikut.
 
 ## Menambah fitur

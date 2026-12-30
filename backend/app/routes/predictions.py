@@ -38,7 +38,8 @@ def predictions_summary(
     """Ringkasan untuk tanggal WIB (default hari ini; tanggal mendatang ditolak).
 
     Tanpa `zone_id`, cakup semua zona aktif. `predicted_peak` bernilai `null`
-    jika tidak semua zona dalam cakupan memiliki prediksi atau jika cakupannya kosong.
+    hanya jika tidak ada zona dalam cakupan yang punya hari contoh; zona tanpa
+    hari contoh tidak mengosongkan prediksi total.
     `zones_over_threshold.zones` hanya memuat zona yang memiliki prediksi dan
     mencapai ambang; daftar ini dapat kosong.
     """
@@ -65,8 +66,8 @@ def predictions_timeseries(
 
     Hanya `granularity=hour` yang didukung. Tanpa `zone_id`, cakup semua zona aktif.
     `actual` adalah okupansi pada awal bucket dan bernilai `null` untuk bucket
-    mendatang. `predicted`, `lower`, dan `upper` bernilai `null` bila prediksi
-    untuk seluruh cakupan tidak tersedia. `now` bernilai `null` untuk tanggal lampau.
+    mendatang. `predicted`, `lower`, dan `upper` bernilai `null` bila tidak ada zona
+    dalam cakupan yang punya hari contoh. `now` bernilai `null` untuk tanggal lampau.
     """
     return ok(predictions.timeseries(session, day=date, zone_id=zone_id))
 

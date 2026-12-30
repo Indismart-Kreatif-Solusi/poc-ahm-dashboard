@@ -60,6 +60,9 @@ def scenario(zone_factory, camera_factory, detection_factory, frozen_now):
         detection_factory(a, cam_a, detected_at=at(12, days_ago=1), direction="IN")
     for _ in range(4):
         detection_factory(b, cam_b, detected_at=at(12, days_ago=1), direction="IN")
+    for zone, camera, count in ((a, cam_a, 6), (b, cam_b, 4)):
+        for _ in range(count):
+            detection_factory(zone, camera, detected_at=at(17, days_ago=1), direction="OUT")
 
     return {
         "a": a,
@@ -499,6 +502,7 @@ def test_zones_period_changes_peak_not_current(
         detection_factory(zone, camera, detected_at=at(10), direction="IN")
     for _ in range(5):
         detection_factory(zone, camera, detected_at=at(10, days_ago=1), direction="IN")
+        detection_factory(zone, camera, detected_at=at(17, days_ago=1), direction="OUT")
 
     today = viewer_client.get(ZONES, params={"period": "today"}).json()
     yesterday = viewer_client.get(ZONES, params={"period": "yesterday"}).json()
@@ -570,9 +574,10 @@ def test_period_flow_totals_agree_across_midnight(
         sum(bucket["in"] for bucket in series),
         sum(bucket["out"] for bucket in series),
     ) == expected
-    assert summary["current_count"] == zones["meta"]["total_current"] == 0
+    # Two people from 23:59 stay in; one more came at 00:00 and one left at 00:15.
+    assert summary["current_count"] == zones["meta"]["total_current"] == 2
     if period not in ("yesterday", "last_month"):
-        assert series[-1]["occupancy"] == 0
+        assert series[-1]["occupancy"] == 2
     if period == "custom":
         assert timeseries["granularity"] == "day"
         assert series[-1]["bucket_start"] == iso_wib(at(0))
@@ -624,7 +629,7 @@ def test_summary_rolling_entries_compare_adjacent_half_open_windows(
     ],
     ids=["last_7_days", "open_custom", "yesterday", "last_month", "closed_custom"],
 )
-def test_exact_midnight_reset_only_for_periods_tracking_now(
+def test_exact_midnight_point_only_for_periods_tracking_now(
     viewer_client,
     zone_factory,
     camera_factory,
@@ -646,7 +651,7 @@ def test_exact_midnight_reset_only_for_periods_tracking_now(
         TIMESERIES, params={**params, "granularity": "day"}
     ).json()["data"]["series"]
 
-    assert summary["current_count"] == zones["meta"]["total_current"] == 0
+    assert summary["current_count"] == zones["meta"]["total_current"] == 1
     assert summary["entries"]["count"] == sum(bucket["in"] for bucket in series) == 1
     assert summary["exits"]["count"] == sum(bucket["out"] for bucket in series) == 0
     previous_day = {
@@ -658,7 +663,7 @@ def test_exact_midnight_reset_only_for_periods_tracking_now(
     if tracks_now:
         assert series[-2:] == [
             previous_day,
-            {"bucket_start": "2026-03-01T00:00:00+07:00", "in": 0, "out": 0, "occupancy": 0},
+            {"bucket_start": "2026-03-01T00:00:00+07:00", "in": 0, "out": 0, "occupancy": 1},
         ]
     else:
         assert series[-1] == previous_day
@@ -744,17 +749,17 @@ def test_historical_half_hour_offset_aligns_hourly_buckets(
 
     assert series[:2] == [
         {"bucket_start": "1960-02-10T00:00:00+07:30", "in": 0, "out": 1, "occupancy": 0},
-        {"bucket_start": "1960-02-10T01:00:00+07:30", "in": 2, "out": 0, "occupancy": 1},
+        {"bucket_start": "1960-02-10T01:00:00+07:30", "in": 2, "out": 0, "occupancy": 2},
     ]
     assert series[-1] == {
         "bucket_start": "1960-02-10T23:00:00+07:30",
         "in": 0,
         "out": 0,
-        "occupancy": 1,
+        "occupancy": 2,
     }
     assert summary["entries"]["count"] == sum(bucket["in"] for bucket in series) == 2
     assert summary["exits"]["count"] == sum(bucket["out"] for bucket in series) == 1
-    assert summary["peak"] == {"count": 1, "at": "1960-02-10T01:59:00+07:30"}
+    assert summary["peak"] == {"count": 2, "at": "1960-02-10T01:59:00+07:30"}
 
 
 @pytest.mark.parametrize(
@@ -766,7 +771,7 @@ def test_historical_half_hour_offset_aligns_hourly_buckets(
             [
                 ("1963-12-31T23:00:00+07:30", 2, 0, 2),
                 ("1963-12-31T23:30:00+07:00", 0, 1, 1),
-                ("1964-01-01T00:00:00+07:00", 1, 1, 0),
+                ("1964-01-01T00:00:00+07:00", 1, 1, 1),
             ],
         ),
         (
@@ -784,8 +789,8 @@ def test_historical_half_hour_offset_aligns_hourly_buckets(
                 ("1963-12-31T23:00:00+07:30", 1, 0, 1),
                 ("1963-12-31T23:45:00+07:30", 1, 0, 2),
                 ("1963-12-31T23:30:00+07:00", 0, 1, 1),
-                ("1964-01-01T00:00:00+07:00", 1, 0, 1),
-                ("1964-01-01T00:15:00+07:00", 0, 1, 0),
+                ("1964-01-01T00:00:00+07:00", 1, 0, 2),
+                ("1964-01-01T00:15:00+07:00", 0, 1, 1),
             ],
         ),
     ],
@@ -922,3 +927,9 @@ def test_timeseries_uses_same_snapshot_as_zone_validation(
         after = snapshot_client.get(TIMESERIES, headers=auth.headers, params=params)
         assert after.status_code == 404
         assert after.json()["error"]["code"] == "NOT_FOUND"
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_earliest_supported_date_has_no_day_before_it(viewer_client, frozen_now, path):
+    params = {"period": "custom", "start_date": "0001-01-02", "end_date": "0001-01-02"}
+    assert viewer_client.get(path, params=params).status_code == 200
