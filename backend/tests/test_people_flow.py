@@ -16,10 +16,10 @@ from app.services.people_flow import (
     Flow,
     counts_and_highs,
     counts_at,
-    first_crossings,
     hour_start,
     load_flows,
     load_peaks,
+    recording_since,
     spans,
 )
 
@@ -63,7 +63,7 @@ def test_load_flows_excludes_gaps_cutoff_inactive_zones_and_violations(
     assert load_flows(session, ranges, by_zone=True, zone_id=other.id).keys() == {other.id}
 
 
-def test_first_crossings_skip_violations_inactive_and_silent_zones(
+def test_recording_since_skips_violations_inactive_and_silent_zones(
     session, zone_factory, camera_factory, detection_factory
 ):
     zone, silent, inactive = zone_factory(), zone_factory(), zone_factory(is_active=False)
@@ -75,8 +75,56 @@ def test_first_crossings_skip_violations_inactive_and_silent_zones(
     for place, stamp, direction in ((zone, at(9), "OUT"), (zone, at(7), "IN"), (inactive, at(6), "IN")):
         detection_factory(place, camera, detected_at=stamp, direction=direction)
 
-    assert first_crossings(session) == {zone.id: at(7)}
-    assert first_crossings(session, zone_id=silent.id) == {}
+    tomorrow = DAY + timedelta(days=1)
+    assert recording_since(session, tomorrow) == {zone.id: DAY}
+    assert recording_since(session, tomorrow, zone_id=silent.id) == {}
+
+
+def test_recording_since_restarts_after_seven_quiet_days(
+    session, zone_factory, camera_factory, detection_factory
+):
+    noons = (  # days ago with a crossing, and the start expected from them
+        ((60, *range(1, 7)), 6),
+        ((13, *range(1, 6)), 5),  # days 12 to 6 are quiet
+        ((30, 13, *range(1, 6)), 5),  # the latest of two pauses counts
+        ((30, 24, 18, 12, *range(1, 6)), 30),  # never more than six quiet days
+        ((40,), 40),
+    )
+    zones = [zone_factory() for _ in noons]
+    camera = camera_factory(zones[0])
+    for zone, (days, _) in zip(zones, noons, strict=True):
+        for days_ago in days:
+            detection_factory(zone, camera, detected_at=at(12, days_ago=days_ago))
+    # One minute apart, but on different days: seven quiet days follow the first, six the second.
+    late, early, future = zone_factory(), zone_factory(), zone_factory()
+    detection_factory(late, camera, detected_at=at(23, 59, days_ago=9))
+    detection_factory(early, camera, detected_at=at(0, days_ago=8))
+    for zone in (late, early):
+        detection_factory(zone, camera, detected_at=at(0, days_ago=1))
+    detection_factory(
+        future, camera, detected_at=at(12, days_ago=3), kind="safe_zone_violation",
+        direction=None, violation_type="restricted_zone",
+    )
+    detection_factory(future, camera, detected_at=at(0))
+
+    assert recording_since(session, DAY) == {
+        zone.id: DAY - timedelta(days=start)
+        for zone, start in zip((*zones, late, early), (*(start for _, start in noons), 1, 8), strict=True)
+    }
+    # The return is not known yet on the day it happens.
+    assert recording_since(session, DAY - timedelta(days=6))[zones[0].id] == DAY - timedelta(days=60)
+
+
+def test_recording_since_counts_calendar_days_across_an_offset_change(
+    session, zone_factory, camera_factory, detection_factory
+):
+    zone = zone_factory()
+    camera = camera_factory(zone)
+    # 1950-04-30 lasts 24.5 hours, so 24-hour steps back from May put 00:10 on the day before.
+    for day, clock in ((21, time(12)), (22, time(0, 10)), (29, time(12))):
+        detection_factory(zone, camera, detected_at=datetime.combine(date(1950, 4, day), clock, tzinfo=WIB))
+
+    assert recording_since(session, date(1950, 5, 5)) == {zone.id: date(1950, 4, 21)}
 
 
 def test_missed_exits_fade_once_the_lowest_point_moves(

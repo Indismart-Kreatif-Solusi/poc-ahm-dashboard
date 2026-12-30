@@ -22,12 +22,13 @@ from app.services.occupancy import (
 from app.services.people_flow import (
     AREA,
     HOUR,
+    PROBED_DAYS,
     WINDOW,
     Flow,
     Span,
     counts_and_highs,
-    first_crossings,
     load_flows,
+    recording_since,
     spans,
 )
 
@@ -123,10 +124,10 @@ def load_forecast(session: Session, *, day: date, zone_id: int | None = None) ->
         if tuple(map(_wib_slot, sample)) == target_slots:
             aligned[sample_day] = (*sample, end)
 
-    first = first_crossings(session, zone_id=zone_id)
+    since = recording_since(session, day, zone_id=zone_id)
     samples: dict[int, list[date]] = {}
-    for zone, at in first.items():
-        if days := _sample_days(day, [d for d in aligned if d >= wib_day(at)]):
+    for zone, start_day in since.items():
+        if days := _sample_days(day, [d for d in aligned if d >= start_day]):
             samples[zone] = sorted(days)
     if not samples:
         return ForecastDay(buckets, None, None, {})
@@ -142,8 +143,8 @@ def load_forecast(session: Session, *, day: date, zone_id: int | None = None) ->
     # Start from the area's own mean on the newest zone's sample days, when all zones were
     # recording. Then swap its net flow for the sum of the zones' means, each over its own
     # sample days, so a new camera counts in full.
-    # Zones without a forecast have no crossings in that range.
-    shared = samples[max(samples, key=first.__getitem__)]
+    # Zones that never recorded before the target day have no crossings in that range.
+    shared = samples[max(samples, key=since.__getitem__)]
     area_flows = load_flows(session, _ranges(shared), by_zone=False, step=_QUARTER, zone_id=zone_id)
     area = _history(area_flows.get(AREA, []), [aligned[d] for d in shared])
     extra = [
@@ -182,7 +183,7 @@ def _target_day(day: date | None, now: datetime) -> tuple[date, tuple[datetime, 
     if day > today:
         raise _invalid_day("Tanggal tidak boleh setelah hari ini")
     try:
-        wib_day_bounds(day - timedelta(days=_WEEKLY_OFFSETS[-1]))
+        wib_day_bounds(day - timedelta(days=PROBED_DAYS))
         return day, wib_day_bounds(day)
     except OverflowError as exc:
         raise _invalid_day("Tanggal di luar rentang prediksi") from exc

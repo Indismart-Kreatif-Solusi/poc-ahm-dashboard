@@ -3,6 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from sqlalchemy.orm import Session
 
+from app.core.time import wib_day
 from app.services import predictions
 from app.services.people_flow import AREA, Flow
 from app.services.predictions import ForecastDay
@@ -30,9 +31,9 @@ def test_only_the_sample_days_and_the_day_before_each_are_read(monkeypatch: pyte
         start = midnight - timedelta(days=oldest + 1)
         return start, start, midnight - timedelta(days=newest - 1)
 
-    first = {1: midnight - timedelta(days=40)}
+    since = {1: _TARGET - timedelta(days=40)}
     reads = []
-    monkeypatch.setattr(predictions, "first_crossings", lambda *_args, **_kwargs: first)
+    monkeypatch.setattr(predictions, "recording_since", lambda *_args, **_kwargs: since)
     monkeypatch.setattr(
         predictions, "load_flows",
         lambda _session, ranges, *, by_zone, **_kwargs: reads.append((by_zone, ranges)) or {},
@@ -43,7 +44,7 @@ def test_only_the_sample_days_and_the_day_before_each_are_read(monkeypatch: pyte
         assert reads == [(True, weekly), (False, weekly)]
 
         # A zone that is two days old adds those days; the area needs nothing else.
-        first[2] = midnight - timedelta(days=2)
+        since[2] = _TARGET - timedelta(days=2)
         reads.clear()
         predictions.load_forecast(session, day=_TARGET)
         assert reads == [(True, [*weekly, read(2, 1)]), (False, [read(2, 1)])]
@@ -63,12 +64,12 @@ def _load_forecast(
                 rows.setdefault(scope, []).append(Flow(start, ins, outs, level, level, 0))
         return rows
 
-    first: dict[int, datetime] = {}
+    since: dict[int, date] = {}
     for start, counts in flows.items():
         for zone in counts:
-            first.setdefault(zone, start)
+            since.setdefault(zone, wib_day(start))
     monkeypatch.setattr(predictions, "load_flows", load_flows)
-    monkeypatch.setattr(predictions, "first_crossings", lambda *_args, **_kwargs: first)
+    monkeypatch.setattr(predictions, "recording_since", lambda *_args, **_kwargs: since)
     with Session() as session:
         return predictions.load_forecast(session, day=day)
 

@@ -7,7 +7,7 @@ nobody has to know when that is, and camera misses cannot pile up for days.
 
 from collections import deque
 from collections.abc import Iterable, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from typing import NamedTuple
 
@@ -19,6 +19,8 @@ from app.core.time import wib_day, wib_day_bounds
 AREA = 0  # scope key for all zones netted together; zone ids start at 1
 HOUR = timedelta(hours=1)
 WINDOW = timedelta(hours=24)
+QUIET_DAYS = 7  # a zone starts afresh after this many in a row
+PROBED_DAYS = 28 + QUIET_DAYS  # back to the oldest sample day, and the quiet days before it
 
 Span = tuple[datetime, datetime, datetime]  # bucket grid origin, from, to
 
@@ -72,20 +74,47 @@ def _active_zones(zone_id: int | None, floor_id: int | None = None) -> tuple[str
     return query, params
 
 
-def first_crossings(session: Session, *, zone_id: int | None = None) -> dict[int, datetime]:
-    """When each active zone first recorded a crossing; zones that never did are absent."""
+def recording_since(session: Session, day: date, *, zone_id: int | None = None) -> dict[int, date]:
+    """The day each active zone started recording, as known before ``day``.
+
+    A zone starts at its first crossing, and afresh at the first one after seven or more
+    WIB days without any. Zones that never recorded before ``day`` are absent.
+
+    A start more than four weeks back may be inexact: crossings between the first one and
+    the probed days are not seen. Every sample day is later, so all of them count either way.
+    """
+    starts, ends = zip(
+        *(wib_day_bounds(day - timedelta(days=n)) for n in range(PROBED_DAYS, 0, -1)), strict=True
+    )
     active, params = _active_zones(zone_id)
-    # One index lookup per zone; a grouped MIN would read the whole table.
+    # The first range finds the first crossing before the probed days, the others each day's first.
+    params |= {
+        "starts": [datetime.min.replace(tzinfo=UTC), *starts], "ends": [starts[0], *ends],
+    }
+    # One index lookup per zone and range; grouping by day would read every crossing. Compared
+    # as pairs, only the index by zone fits: the one by time reads all zones to find a quiet one empty.
     stmt = text(f"""
-SELECT zone.id, first.detected_at
+SELECT zone.id, crossing.detected_at
 FROM ({active}) AS zone
+CROSS JOIN unnest(:starts, :ends) AS probe (since, until)
 CROSS JOIN LATERAL (
     SELECT detected_at FROM detections
-    WHERE kind = 'people_flow' AND zone_id = zone.id
-    ORDER BY detected_at LIMIT 1
-) AS first
+    WHERE kind = 'people_flow'
+      AND (zone_id, detected_at) >= (zone.id, probe.since)
+      AND (zone_id, detected_at) < (zone.id, probe.until)
+    ORDER BY zone_id, detected_at LIMIT 1
+) AS crossing
+ORDER BY zone.id, crossing.detected_at
 """)
-    return {zone: at.astimezone(UTC) for zone, at in session.execute(stmt, params)}
+    # Ascending per zone, so the last restart wins.
+    since: dict[int, date] = {}
+    latest: dict[int, date] = {}
+    for zone, at in session.execute(stmt, params):
+        recorded = wib_day(at)
+        if zone not in since or (recorded - latest[zone]).days > QUIET_DAYS:
+            since[zone] = recorded
+        latest[zone] = recorded
+    return since
 
 
 def load_flows(

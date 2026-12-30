@@ -250,6 +250,9 @@ def test_recent_fallback_counts_quiet_days_as_empty(
     detection_factory(zone, camera, detected_at=at(8, 59, days_ago=1), direction="OUT")
     add_entries(session, zone, camera, 10, at(8, 59, days_ago=3))
     detection_factory(zone, camera, detected_at=at(8, 59, days_ago=14))
+    # Keeps every pause under seven days, so the zone does not start afresh.
+    detection_factory(zone, camera, detected_at=at(12, days_ago=8), direction="IN")
+    detection_factory(zone, camera, detected_at=at(12, 5, days_ago=8), direction="OUT")
     detection_factory(
         zone, camera, detected_at=at(8, 59, days_ago=2), kind="safe_zone_violation",
         direction=None, violation_type="safety_line",
@@ -271,6 +274,10 @@ def test_quiet_weekday_counts_as_empty_with_or_without_a_stray_crossing(
         for _ in range(count):
             detection_factory(zone, camera, detected_at=at(8, 30, days_ago=days_ago), direction="IN")
             detection_factory(zone, camera, detected_at=at(10, 30, days_ago=days_ago), direction="OUT")
+    # In use on every other day, so only one weekday is quiet and the zone does not start afresh.
+    for days_ago in set(range(1, 29)) - {28, 21, 14, 7, 1}:
+        detection_factory(zone, camera, detected_at=at(12, days_ago=days_ago), direction="IN")
+        detection_factory(zone, camera, detected_at=at(12, 5, days_ago=days_ago), direction="OUT")
     if stray:
         detection_factory(zone, camera, detected_at=at(22, days_ago=14), direction="IN")
         detection_factory(zone, camera, detected_at=at(22, 5, days_ago=14), direction="OUT")
@@ -309,6 +316,41 @@ def test_zone_quiet_for_weeks_is_forecast_empty(
     assert [p["predicted"] for p in get_data(viewer_client, TIMESERIES)["series"]] == [0] * 24
     row, = get_data(viewer_client, ZONES)
     assert (row["status"], row["predicted_utilization_pct"]) == ("safe", 0.0)
+
+
+def test_zone_in_use_again_after_a_long_break_is_forecast_from_its_return(
+    viewer_client, zone_factory, camera_factory, detection_factory, session
+):
+    zone = zone_factory(capacity=10)
+    camera = camera_factory(zone)
+    detection_factory(zone, camera, detected_at=at(8, 30, days_ago=60), direction="IN")
+    detection_factory(zone, camera, detected_at=at(8, 40, days_ago=60), direction="OUT")
+    for days in range(1, 7):
+        add_entries(session, zone, camera, 9, at(8, 30, days_ago=days))
+        add_entries(session, zone, camera, 9, at(10, 30, days_ago=days), "OUT")
+
+    row, = get_data(viewer_client, ZONES)
+    assert (row["predicted_peak"], row["status"]) == (
+        {"count": 9, "at": "2026-03-15T08:30:00+07:00"}, "critical",
+    )
+    assert get_data(viewer_client, TIMESERIES)["series"][8]["predicted"] == 9
+    # On the day of its return nothing says yet that it is back.
+    row, = get_data(viewer_client, ZONES, date=(DAY - timedelta(days=6)).isoformat())
+    assert (row["predicted_peak"]["count"], row["status"]) == (0, "safe")
+
+
+@pytest.mark.parametrize(("last_day", "predicted"), [(13, 8), (12, 6)])
+def test_seven_quiet_days_restart_a_zone_and_six_do_not(
+    viewer_client, zone_factory, camera_factory, session, last_day, predicted
+):
+    zone = zone_factory()
+    camera = camera_factory(zone)
+    for days in (*range(last_day, 41), *range(1, 6)):
+        add_entries(session, zone, camera, 8, at(8, 30, days_ago=days))
+        add_entries(session, zone, camera, 8, at(10, 30, days_ago=days), "OUT")
+
+    # Five days of 8 since the return, or the weekdays: (0 + 8 + 8 + 8) / 4 = 6.
+    assert get_data(viewer_client, TIMESERIES)["series"][8]["predicted"] == predicted
 
 
 def test_actuals_use_exclusive_cutoffs_and_the_events_zone(
@@ -518,9 +560,15 @@ def assert_invalid_query(client: TestClient, path: str, field: str, value: str |
 
 
 @pytest.mark.parametrize("path", [SUMMARY, TIMESERIES, ZONES])
-@pytest.mark.parametrize("value", ["20260315", "2026-02-30", "2026-03-16", "0001-01-20", "0001-01-29"])
+@pytest.mark.parametrize("value", ["20260315", "2026-02-30", "2026-03-16", "0001-01-20", "0001-02-05"])
 def test_invalid_target_dates_return_field_details(viewer_client, path, value):
     assert_invalid_query(viewer_client, path, "date", value)
+
+
+@pytest.mark.parametrize("path", [SUMMARY, TIMESERIES, ZONES])
+def test_earliest_accepted_target_date(viewer_client, zone_factory, path):
+    zone_factory()
+    get_data(viewer_client, path, date="0001-02-06")
 
 
 @pytest.mark.parametrize("path", [SUMMARY, TIMESERIES])

@@ -382,9 +382,10 @@ mengandung detik, tanpa menggeser instan.
 - Forecast dihitung saat dibaca dari histori sebelum tanggal target; data
   terlambat bisa merevisi hasil lampau. Hari contoh tiap zona adalah empat hari
   yang sama pada pekan-pekan sebelumnya, atau hari-hari dalam 7 hari terakhir
-  bila arus pertama zona tercatat kurang dari 28 hari sebelumnya. Hari tanpa
-  arus tetap dihitung dengan isi apa adanya, biasanya 0; hari sebelum arus
-  pertama zona diabaikan.
+  bila zona mulai mencatat kurang dari 28 hari sebelumnya. Zona mulai mencatat
+  pada arus pertamanya, atau pada arus pertama setelah minimal 7 hari
+  berturut-turut tanpa arus. Hari sebelum itu diabaikan; hari sepi sesudahnya
+  tetap dihitung dengan isi apa adanya, biasanya 0.
 - P2 semua area menjumlahkan rata-rata `IN − OUT` tiap zona sejak 00:00,
   ditambah rata-rata orang yang sudah ada sebelum hari itu dimulai, dengan
   batas 0 hanya pada totalnya. Rata-rata terakhir hanya mencakup hari sejak
@@ -394,17 +395,15 @@ mengandung detik, tanpa menggeser instan.
   bila tidak ada zona dalam cakupan yang pernah mencatat sebelum tanggal
   target. Periksa `zones_over_threshold.forecasted_zones` untuk cakupannya. P3
   tetap memuat semua zona aktif; tanpa forecast, puncak, utilisasi prediksi,
-  dan statusnya `null`, bukan `safe`. Zona yang lama sepi diprediksi 0 dengan
-  status `safe`. Kamera yang mati juga terbaca sebagai zona kosong. Setelah
-  mati empat pekan atau lebih, prediksi zona mulai dari 0 dan baru pulih penuh
-  setelah empat pekan.
+  dan statusnya `null`, bukan `safe`. Zona yang lama sepi dan belum aktif lagi
+  diprediksi 0 dengan status `safe`; kamera yang mati terbaca sama.
 - Puncak P1 dan P3 dihitung per 15 menit: isi tertinggi tiap 15 menit pada
   hari contoh dirata-ratakan, lalu diambil yang tertinggi, atau yang paling awal
   jika seri. `at` adalah awal 15 menit itu. Karena itu puncak P1 bisa lebih
-  tinggi dari semua titik P2. Selama ada zona yang arus pertamanya tercatat
-  kurang dari 28 hari sebelumnya, puncak semua area di P1 adalah perkiraan:
-  tidak pernah di bawah titik P2, tetapi lonjakan singkat di zona lama bisa
-  tidak ikut. Puncak tiap zona di P3 tidak terpengaruh.
+  tinggi dari semua titik P2. Selama ada zona yang mulai mencatat kurang dari
+  28 hari sebelumnya, puncak semua area di P1 adalah perkiraan: tidak pernah di
+  bawah titik P2, tetapi lonjakan singkat di zona lama bisa tidak ikut. Puncak
+  tiap zona di P3 tidak terpengaruh.
 - **P2** hanya menerima `granularity=hour`, bukan `30m`. Tiap titik adalah isi
   pada **akhir jam**; untuk jam berjalan, `actual` adalah isi saat request.
   `actual` sama dengan `occupancy` O3 per jam dan `null` untuk jam yang belum
