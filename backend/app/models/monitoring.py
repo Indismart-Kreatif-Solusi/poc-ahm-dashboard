@@ -189,4 +189,10 @@ class Detection(SQLModel, table=True):
         ),
         Index("ix_detections_zone_time", "zone_id", "detected_at"),
         Index("ix_detections_camera_time", "camera_id", "detected_at"),
+        Index(
+            "ix_detections_violation_time",
+            text("detected_at DESC"),
+            text("id DESC"),
+            postgresql_where=text("kind = 'safe_zone_violation'"),
+        ),
     )

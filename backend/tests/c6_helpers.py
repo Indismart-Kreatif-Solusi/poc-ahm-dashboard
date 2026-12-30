@@ -221,11 +221,11 @@ def master_rows(engine: Engine) -> Iterator[Master]:
 class Listener:
     """A committed, autocommit LISTEN session on a dedicated connection."""
 
-    def __init__(self, engine: Engine) -> None:
+    def __init__(self, engine: Engine, channel: str = CHANNEL) -> None:
         self._connection = engine.connect().execution_options(
             isolation_level="AUTOCOMMIT"
         )
-        self._connection.exec_driver_sql(f'LISTEN "{CHANNEL}"')
+        self._connection.exec_driver_sql(f'LISTEN "{channel}"')
         driver = self._connection.connection.driver_connection
         if driver is None:
             raise RuntimeError("LISTEN connection has no DBAPI driver connection")
@@ -233,7 +233,7 @@ class Listener:
         listening = self._connection.exec_driver_sql(
             "SELECT pg_listening_channels()"
         ).scalar()
-        if listening != CHANNEL:
+        if listening != channel:
             raise RuntimeError(f"LISTEN did not take effect (got {listening!r})")
 
     def wait(self, timeout: float = 2.0):
@@ -254,8 +254,8 @@ class Listener:
 
 
 @contextmanager
-def listener(engine: Engine) -> Iterator[Listener]:
-    listening = Listener(engine)
+def listener(engine: Engine, channel: str = CHANNEL) -> Iterator[Listener]:
+    listening = Listener(engine, channel)
     try:
         yield listening
     finally:

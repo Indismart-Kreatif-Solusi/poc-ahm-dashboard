@@ -148,6 +148,39 @@ def test_openapi_auth_pairs_and_unavailable_are_documented():
     assert {"status", "success", "error"} <= set(_json_schema(spec, health, "503")["required"])
 
 
+def test_openapi_d1_preserves_numbered_pagination_and_describes_opt_in_cursor():
+    spec = TestClient(app).get("/openapi.json").json()
+    operation = spec["paths"][_DETECTIONS]["get"]
+    params = {param["name"]: param for param in operation["parameters"]}
+    for field in ("page", "per_page", "pagination", "cursor"):
+        assert params[field]["in"] == "query"
+        assert params[field]["required"] is False
+
+    assert params["page"]["schema"]["default"] == 1
+    per_page = params["per_page"]["schema"]
+    assert (per_page["default"], per_page["minimum"], per_page["maximum"]) == (10, 1, 100)
+    mode, cursor = (params[field]["schema"] for field in ("pagination", "cursor"))
+    assert mode.get("default") is None and cursor.get("default") is None
+    assert {(option["type"], option.get("const")) for option in mode["anyOf"]} == {
+        ("string", "cursor"), ("null", None),
+    }
+    assert {option["type"] for option in cursor["anyOf"]} == {"string", "null"}
+
+    meta = _json_schema(spec, operation)["properties"]["meta"]
+    variants = [_resolved(spec, alternative) for alternative in meta["anyOf"]]
+    assert {frozenset(variant["required"]) for variant in variants} == {
+        frozenset({"page", "per_page", "total", "total_pages"}),
+        frozenset({"per_page", "next_cursor"}),
+    }
+    for variant in variants:
+        properties = variant["properties"]
+        assert properties.keys() == set(variant["required"])
+        for field in properties.keys() - {"next_cursor"}:
+            assert properties[field]["type"] == "integer"
+        if "next_cursor" in properties:
+            assert {option["type"] for option in properties["next_cursor"]["anyOf"]} == {"string", "null"}
+
+
 def test_openapi_d1_and_v2_distinguish_nullable_fields_from_absence():
     spec = TestClient(app).get("/openapi.json").json()
     detections = spec["paths"][_DETECTIONS]["get"]
@@ -347,3 +380,11 @@ def test_openapi_documents_full_hours_only_for_violation_timeseries():
         expected = periods | {"last_24_full_hours"} if route == "timeseries" else periods
         assert set(schema["enum"]) == expected
         assert schema["default"] == "today"
+
+
+def test_openapi_documents_events_stream():
+    spec = TestClient(app).get("/openapi.json").json()
+    live = spec["paths"]["/api/v1/stream/events"]["get"]
+    assert set(live["responses"]["200"]["content"]) == {"text/event-stream"}
+    assert {"401", "429", "503"} <= set(live["responses"])
+    assert live["security"] == [{"HTTPBearer": []}]
