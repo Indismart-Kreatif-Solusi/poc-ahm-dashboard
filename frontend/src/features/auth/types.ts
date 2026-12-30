@@ -31,6 +31,24 @@ export type LoginDto = {
   user: AuthMe;
 };
 
+/** Body `POST /auth/refresh` (rotasi refresh token). */
+export type RefreshRequest = {
+  refresh_token: string;
+};
+
+/**
+ * Response `POST /auth/refresh`.
+ *
+ * Sama dengan `LoginDto` tanpa `user`: rotasi token tidak mengubah profil,
+ * jadi `user` di sesi yang tersimpan dipakai ulang.
+ */
+export type TokenPairDto = {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  expires_in: number;
+};
+
 /* ------------------------------------------------------------------ */
 /* View model — dipakai komponen & penyimpanan sesi                     */
 /* ------------------------------------------------------------------ */

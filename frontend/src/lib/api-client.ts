@@ -1,5 +1,6 @@
-import axios, { type AxiosError } from "axios";
+import axios, { type AxiosError, type InternalAxiosRequestConfig } from "axios";
 
+import { isRefreshable, refreshSessionOnce } from "@/features/auth/refresh";
 import { getSession } from "@/features/auth/session";
 import { endSession } from "@/features/auth/session-end";
 import { ApiError } from "@/lib/api/errors";
@@ -51,17 +52,39 @@ function isAuthExempt(url?: string) {
   return Boolean(url && AUTH_EXEMPT_PATHS.some((path) => url.includes(path)));
 }
 
+/**
+ * Tandai request yang sedang diulang setelah refresh.
+ *
+ * Ditaruh di objek `config` (bukan di state modul) supaya status ulang melekat
+ * pada request itu saja. Tanpa penanda ini, 401 dari retry akan memicu refresh
+ * lagi dan bisa berputar terus.
+ */
+type RetriableConfig = InternalAxiosRequestConfig & { _retried?: boolean };
+
 // Response: ubah semua error jadi ApiError dengan kode dari kontrak.
 apiClient.interceptors.response.use(
   (response) => response,
-  (error: AxiosError<ErrorPayload>) => {
+  async (error: AxiosError<ErrorPayload>) => {
     const status = error.response?.status;
     const payload = error.response?.data;
+    const config = error.config as RetriableConfig | undefined;
 
-    // 401 di luar login/refresh berarti sesi tidak berlaku lagi (token
-    // kedaluwarsa atau dicabut di server). Sesi lokal diakhiri di sini, lalu
-    // `SessionGuard` yang mengarahkan ke /login.
-    if (status === 401 && !isAuthExempt(error.config?.url)) {
+    // 401 di luar login/refresh berarti access token kedaluwarsa. Coba rotasi
+    // refresh token dulu, lalu ulangi request aslinya sekali. Bila rotasi
+    // ikut ditolak (atau request ini sudah pernah diulang), sesi barulah
+    // diakhiri dan `SessionGuard` yang mengarahkan ke /login.
+    if (isRefreshable(status) && !isAuthExempt(config?.url)) {
+      if (config && !config._retried) {
+        config._retried = true;
+        try {
+          const accessToken = await refreshSessionOnce();
+          config.headers.set("Authorization", `Bearer ${accessToken}`);
+          return apiClient.request(config);
+        } catch {
+          // jatuh ke penanganan error di bawah
+        }
+      }
+
       endSession("expired");
     }
 

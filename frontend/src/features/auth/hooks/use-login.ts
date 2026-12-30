@@ -4,6 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 
 import { login } from "@/features/auth/services/auth-service";
+import { resetRefreshState } from "@/features/auth/refresh";
 import { saveSession } from "@/features/auth/session";
 import { resetSessionEndState } from "@/features/auth/session-end";
 
@@ -27,6 +28,7 @@ export function useLogin() {
       // kedaluwarsa, dan `ended` harus kembali false agar logout otomatis
       // berikutnya tetap jalan.
       resetSessionEndState();
+      resetRefreshState();
       saveSession(session);
       router.replace("/dashboard");
     },
