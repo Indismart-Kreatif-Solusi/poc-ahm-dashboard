@@ -1,13 +1,21 @@
-import type { AuthMe, AuthSession, LoginDto, LoginRequest } from "@/features/auth/types";
+import type {
+  AuthMe,
+  AuthSession,
+  LoginDto,
+  LoginRequest,
+  TokenPairDto,
+} from "@/features/auth/types";
 import { request, send } from "@/lib/api/client";
 import { asMock } from "@/lib/api/mock";
 import mockAuthMe from "@/mocks/auth-me.json";
 import { mockLogin } from "@/mocks/login-mock";
 import { mockLogout } from "@/mocks/logout-mock";
+import { mockRefresh } from "@/mocks/refresh-mock";
 
 const LOGIN_ENDPOINT = "/auth/login";
 const ME_ENDPOINT = "/auth/me";
 const LOGOUT_ENDPOINT = "/auth/logout";
+const REFRESH_ENDPOINT = "/auth/refresh";
 
 /**
  * A1 — `POST /auth/login`.
@@ -52,4 +60,23 @@ export async function logout(refreshToken?: string): Promise<void> {
     body: { refresh_token: refreshToken },
     mock: mockLogout,
   });
+}
+
+/**
+ * Rotasi token lewat `POST /auth/refresh`.
+ *
+ * Backend merotasi refresh token: setiap panggilan mengembalikan pasangan
+ * token baru dan token lama tidak bisa dipakai lagi. Karena itu fungsi ini
+ * **tidak boleh dipanggil paralel** — lihat `refreshSessionOnce()` di
+ * `features/auth/refresh.ts` yang menahan panggilan bersamaan.
+ *
+ * `user` tidak ikut dikembalikan backend; sesi yang tersimpan dipakai ulang.
+ */
+export async function refreshTokenPair(refreshToken: string): Promise<TokenPairDto> {
+  const { data } = await send<TokenPairDto>("POST", REFRESH_ENDPOINT, {
+    body: { refresh_token: refreshToken },
+    mock: mockRefresh,
+  });
+
+  return data;
 }
