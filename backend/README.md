@@ -233,10 +233,24 @@ writer lain.
   ID numerik, atau kode `CE-<id>` / `SZ-<id>`. Gunakan `sort=detected_at`
   untuk urutan terlama; default `-detected_at`. ID memecah seri waktu dalam
   arah urutan yang sama.
-- `meta.total` menghitung semua baris yang memenuhi filter sebelum
-  pagination. `has_snapshot` memeriksa key snapshot asli, bukan thumbnail:
-  untuk hitungan seluruh pelanggaran hari ini, jangan kirim filter ini.
-  Halaman di luar hasil mengembalikan daftar kosong dengan total yang sama.
+- Pagination bernomor tetap menjadi default: `page=1`, `per_page=10`
+  (maksimal 100). `meta.total` menghitung semua baris yang cocok sebelum
+  pagination; halaman di luar hasil tetap mengembalikan total dan daftar
+  kosong. Angka itu berlaku per request. Insert/delete di antara request
+  dapat menggeser halaman sehingga baris bisa berulang atau terlewat.
+- `has_snapshot` memeriksa key snapshot asli, bukan thumbnail. Untuk
+  menghitung seluruh pelanggaran hari ini, jangan kirim filter ini.
+- Untuk navigasi berurutan, mulai dengan `?pagination=cursor&per_page=10`.
+  Mode ini mengembalikan `meta.per_page` dan `meta.next_cursor` (token opak
+  atau `null` saat habis), tanpa nomor halaman atau total. Untuk melanjutkan,
+  kirim `pagination=cursor&cursor=<next_cursor>` dengan filter dan `sort` yang
+  sama. `per_page` boleh berubah. Jangan kirim `page` dalam mode ini. Cursor
+  yang tidak valid atau tidak cocok dengan query mendapat `400 VALIDATION_ERROR`.
+- Cursor mempertahankan rentang WIB serta cutoff eksklusif dari request pertama
+  dan melanjutkan dari pasangan `(detected_at, id)` terakhir, meski baris itu
+  sudah dihapus. Ini bukan snapshot lintas request: backfill yang belum
+  dilewati bisa muncul; perubahan pada baris atau filter bisa memengaruhi hasil.
+  Gunakan D3 untuk mengambil seluruh hasil yang konsisten per unduhan.
 - Key snapshot atau thumbnail yang tidak ada menghasilkan URL `null`.
   URL yang dikembalikan bersifat publik dan tidak kedaluwarsa, bukan signed
   URL. Bearer hanya melindungi daftar D1, bukan objek S3. API tidak memeriksa
@@ -244,9 +258,9 @@ writer lain.
 
 ### Ekspor riwayat deteksi (D3)
 
-- `GET /api/v1/detections/export` menerima filter dan sort D1 tanpa
-  `page` atau `per_page`. Tanpa tanggal, ekspor memakai hari ini WIB;
-  rentang eksplisit tetap maksimal 90 tanggal inklusif.
+- `GET /api/v1/detections/export` menerima filter dan sort D1, bukan parameter
+  pagination (`page`, `per_page`, `pagination`, `cursor`). Tanpa tanggal, ekspor
+  memakai hari ini WIB; rentang eksplisit tetap maksimal 90 tanggal inklusif.
 - Unduhan `history-deteksi_<start>_<end>.csv` berisi seluruh hasil filter
   dalam UTF-8 dengan BOM. Hasil kosong tetap memuat header. Sel nama zona
   atau kamera yang berisiko terbaca sebagai formula diberi awalan `Teks: `.
