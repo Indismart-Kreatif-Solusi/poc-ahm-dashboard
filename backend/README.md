@@ -319,17 +319,30 @@ mengandung detik, tanpa menggeser instan.
 
 ### Okupansi
 
-- O1/O2 `current_count` selalu menghitung sejak tengah malam WIB **hari ini**:
-  jumlahkan `max(IN − OUT, 0)` per zona aktif. Periode terpilih menentukan
-  arus dan puncak, bukan `current_count`. Filter `zone_id` membatasi cakupan
-  ke zona aktif, termasuk `meta` O2. O1 `live` tidak punya tren entri terhadap
-  periode sebelumnya; tren 15 menit tidak menyeberangi hari WIB.
+- Isi (`current_count`, `occupancy`, `peak`) adalah saldo `IN − OUT` dikurangi
+  saldo terendahnya sejak awal jam yang sama kemarin; pada 10.35, sejak kemarin
+  10.00. Saat paling sepi itu dianggap kosong, sehingga orang yang masih di
+  dalam pada 00:00 WIB tetap terhitung dan kesalahan kamera tidak menumpuk.
+  Kejadian pada waktu yang sama persis dihitung sekaligus.
+- Tiap zona memakai titik tersepinya sendiri; semua area memakai titik tersepi
+  gabungan zona aktif, karena orang bisa masuk di satu gerbang dan keluar di
+  gerbang lain. Karena itu jumlah baris O2 bisa lebih besar dari
+  `meta.total_current`; `share_of_total_pct` dibagi jumlah baris.
+- Isi bisa berbeda dari `entries − exits` hari ini bila ada orang dari kemarin.
+  Batasnya: area yang tidak pernah kosong selama 24 jam terhitung kurang
+  sebanyak jumlah orang tersedikitnya; orang yang terlewat saat keluar masih
+  terhitung sampai 25 jam; zona yang tidak pernah mencatat `OUT` menampilkan
+  semua orang yang masuk selama 24 jam terakhir.
+- Periode terpilih menentukan arus dan puncak, bukan `current_count`. Filter
+  `zone_id` membatasi cakupan ke zona aktif, termasuk `meta` O2. O1 `live`
+  tidak punya tren entri terhadap periode sebelumnya.
 - Status dari rasio sebelum pembulatan: `safe` di bawah 85%, `warning`
-  dari 85% sampai di bawah 90%, `critical` mulai 90%. Tidak ada arus atau
-  saldo awal dalam periode berarti `peak: null`; puncak terukur bisa `0`.
-- O3 menunjukkan saldo **akhir bucket** atau cutoff jika bucket belum
+  dari 85% sampai di bawah 90%, `critical` mulai 90%. `peak: null` berarti
+  tidak ada kejadian dalam periode dan isi awalnya 0; puncak terukur bisa `0`.
+- O3 menunjukkan isi pada **akhir bucket** atau cutoff jika bucket belum
   selesai. Tepat tengah malam WIB, periode yang mencakup hari ini mendapat
-  titik reset nol; periode yang sudah tutup tidak mendapat titik tambahan.
+  titik berisi isi saat itu; periode yang sudah tutup tidak mendapat titik
+  tambahan.
 
 ### Pelanggaran
 
