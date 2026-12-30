@@ -380,3 +380,11 @@ def test_openapi_documents_full_hours_only_for_violation_timeseries():
         expected = periods | {"last_24_full_hours"} if route == "timeseries" else periods
         assert set(schema["enum"]) == expected
         assert schema["default"] == "today"
+
+
+def test_openapi_documents_events_stream():
+    spec = TestClient(app).get("/openapi.json").json()
+    live = spec["paths"]["/api/v1/stream/events"]["get"]
+    assert set(live["responses"]["200"]["content"]) == {"text/event-stream"}
+    assert {"401", "429", "503"} <= set(live["responses"])
+    assert live["security"] == [{"HTTPBearer": []}]

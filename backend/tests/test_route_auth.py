@@ -53,6 +53,7 @@ def test_every_api_route_is_public_or_authenticated():
     assert "/api/v1/cameras/event-counts" in checked
     assert "/api/v1/cameras/event-counts/stream" in checked
     assert "/api/v1/detections/export" in checked
+    assert "/api/v1/stream/events" in checked
 
 
 def _camera_payload(zone_id: int) -> dict:
@@ -73,6 +74,7 @@ def _camera_payload(zone_id: int) -> dict:
         ("get", "/api/v1/cameras"),
         ("get", "/api/v1/cameras/event-counts"),
         ("get", "/api/v1/cameras/event-counts/stream"),
+        ("get", "/api/v1/stream/events"),
         ("post", "/api/v1/cameras"),
         ("put", "/api/v1/cameras/1"),
         ("delete", "/api/v1/cameras/1"),

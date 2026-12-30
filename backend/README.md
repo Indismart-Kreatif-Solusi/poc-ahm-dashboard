@@ -111,6 +111,7 @@ parameter yang tersedia.
 | D1                  | `GET /detections`                                                       | `admin`, `viewer`                                                           |
 | D3                  | `GET /detections/export`                                                | `admin`, `viewer`                                                           |
 | M1                  | `GET /map`                                                              | `admin`, `viewer`                                                           |
+| R1                  | `GET /stream/events`                                                    | `admin`, `viewer`                                                           |
 
 `GET /health` di luar `/api/v1` dan tidak memerlukan autentikasi. `200`
 berisi `{"status":"ok"}`; `503` berarti probe koneksi database gagal atau
@@ -155,10 +156,14 @@ writer lain.
   selesai. Tahan rilis bila jeda itu tidak dapat dipastikan.
 - Jika `mapseed0001` sudah terpasang, jangan ulangi kalibrasi.
   `c6zone0001` hanya mengubah trigger C6.
-- Untuk setiap upgrade yang memasang `c6zone0001`, kegagalan pada batas
-  tunggu lock 5 detik menghentikan startup sebelum Uvicorn. Compose dapat
-  mencoba ulang otomatis (`restart: unless-stopped`), dan probe deploy
-  yang gagal tidak melakukan rollback. Pemilik rilis harus menahan
+- Jika upgrade memasang `live0001`, hentikan writer deteksi dan tunggu
+  transaksinya yang masih terbuka selesai sebelum upgrade. Trigger barunya
+  membutuhkan lock pada `detections` dengan batas tunggu 5 detik. Tahan
+  rilis bila jeda itu tidak dapat dipastikan.
+- Untuk setiap upgrade yang memasang `c6zone0001` atau `live0001`, kegagalan
+  pada batas tunggu lock 5 detik menghentikan startup sebelum Uvicorn.
+  Compose dapat mencoba ulang otomatis (`restart: unless-stopped`), dan
+  probe deploy yang gagal tidak melakukan rollback. Pemilik rilis harus menahan
   promosi dan menghentikan container backend yang gagal untuk menahan
   percobaan ulang, lalu memeriksa log, sumber lock, dan revisi aktual.
   Jangan nyalakan kembali writer yang dijeda saat menyelidiki kegagalan.
@@ -310,6 +315,75 @@ writer lain.
   dijadwalkan tiap 15 detik; kedaluwarsa token atau cek sesi gagal menutup stream.
   Sambung ulang dengan backoff dan token valid saat EOF atau koneksi putus.
   Tidak ada event penutup, replay, atau `Last-Event-ID`.
+
+### Stream R1
+
+`GET /api/v1/stream/events` mengirim perubahan dashboard tanpa parameter query.
+Cara mengirim bearer, header respons, keepalive dan cek sesi tiap 15 detik,
+serta EOF tanpa event penutup atau replay sama dengan C6b. `data` tiap event
+adalah JSON polos tanpa pembungkus `{success,data}`, berbeda dari C6b.
+
+| Event                   | Isi `data`                                                                                                                    |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `occupancy.updated`     | Seluruh `data` O1 `period=today` tanpa filter zona, ditambah `zones: [{id,current_count,utilization_pct,status}]`             |
+| `detection.created`     | Satu item D1 per baris baru, termasuk pelanggaran                                                                             |
+| `violation.created`     | Item yang sama, dikirim setelah `detection.created` untuk baris `safe_zone_violation`                                         |
+| `camera.status_changed` | `{camera_id,status,changed_at}`; `online` memerlukan `is_active` dan `is_online`, `changed_at` adalah waktu server melihatnya |
+
+- `occupancy.updated` dikirim saat tersambung, saat ada perubahan, saat
+  deteksi bertimestamp depan jatuh tempo, dan tiap 20 detik. Perubahan
+  kapasitas dan zona baru terbawa oleh hitung ulang 20 detik itu.
+- Deteksi yang `detected_at`-nya di depan jam server ditahan sampai jatuh
+  tempo. Bila tidak ada klien tersambung saat baris itu disimpan atau semua
+  stream ditutup selama menunggu, baris itu baru terlihat pada pengambilan
+  REST berikutnya. Baris yang lebih lama dari awal hari ini WIB dan lebih dari
+  15 menit lalu tidak diumumkan, tetapi tetap ada di D1.
+- Sebelum `200`, kegagalan berupa JSON: `401`, `429` untuk batas 8 stream per
+  pengguna per proses, dan `503` bila kapasitas proses (32 stream), listener,
+  atau snapshot pertama tidak tersedia. Batas ini terpisah dari C6b.
+- Setelah `200`, stream juga ditutup bila klien terlalu lambat membaca,
+  listener putus, pembacaan database gagal tiga kali berturut-turut, atau satu
+  statement memasukkan terlalu banyak deteksi (sekitar 1000 baris).
+
+Aturan klien:
+
+- Sambungkan stream dulu, baru ambil REST. Setiap tersambung ulang, ambil
+  ulang D1, C1, O2, M1, V1–V3, dan O1 bila area difilter. Gunakan backoff dan
+  hapus duplikat deteksi berdasarkan `id`. Tampilkan "terputus" bila lebih dari
+  30 detik tidak ada byte.
+- Hentikan polling O1, M1, D1, dan C1. O3 tetap di-polling; V1–V3 dan prediksi
+  tetap diambil lewat REST. O2 tetap di-polling untuk tabel dan donut Okupansi
+  per Zona, dan seluruh isi kedua kartu itu diambil dari O2. Kartu lain memakai
+  `zones[]`.
+- Field ringkasan berlaku untuk semua area. Saat area difilter, pakai `zones[]`
+  dan ambil ulang O1 untuk sisanya.
+- Ambil ulang O2, M1, dan C1 bila `capacity`, `cameras.total`, atau daftar `id`
+  di `zones[]` berubah. Perubahan nama atau tipe zona, serta nama atau zona
+  kamera, tidak diumumkan; klien melihatnya saat halaman dibuka lagi atau
+  stream tersambung ulang.
+- Label "diperbarui" di Denah Parkir memakai `as_of` dari stream, bukan
+  `updated_at` M1.
+- **Periode:** `entries`, `exits`, dan `peak` hanya untuk kartu berperiode
+  `today` atau `live`; pertahankan nilai REST untuk periode lain.
+  `entries.change_pct_vs_previous` hanya untuk `today`, karena nilainya `null`
+  pada O1 `live`. Field lain tidak bergantung pada periode.
+- **Pelanggaran:** saat `violation.created` masuk, ambil ulang V1–V3 dan D1
+  yang sedang tampil: kartu Pelanggaran Safe Zone, halaman Pelanggaran, badge
+  sidebar (dari V1), Pelanggaran Terbaru, dan Snapshot Pelanggaran. Cukup
+  sekali untuk event yang datang bersamaan.
+- **History Deteksi:** saat `detection.created` masuk, ambil ulang D1 dengan
+  filter dan pencarian aktif, paling sering sekali per 5 detik, hanya jika
+  tabel menampilkan halaman 1 dengan urutan terbaru dan rentang yang mencakup
+  hari ini. Di halaman lain, jangan ubah baris yang sedang dibaca.
+
+Rilis:
+
+- Upgrade yang memasang `live0001` memerlukan jeda writer deteksi; ikuti
+  [daftar periksa rilis](#peta-area-m1). Push ke `staging` atau `main` memicu
+  deploy otomatis setelah CI lolos, jadi atur jeda itu sebelum push.
+- Keepalive 15 detik berada di bawah default `proxy_read_timeout` nginx
+  (60 detik). Pada HTTP/1.1, tiap tab memakai satu dari enam koneksi browser
+  per origin.
 
 ### Periode analitik
 

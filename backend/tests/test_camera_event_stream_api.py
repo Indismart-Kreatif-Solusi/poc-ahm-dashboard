@@ -139,7 +139,9 @@ def _data(messages: list[dict]) -> list[bytes]:
 
 
 @asynccontextmanager
-async def _live_request(stream, auth, *, zone_id=None, path=STREAM, hold_eof=None):
+async def _live_request(
+    stream, auth, *, zone_id=None, path=STREAM, hold_eof=None, state_key="c6_stream"
+):
     messages: list[dict] = []
     scope = {
         **SCOPE,
@@ -147,7 +149,7 @@ async def _live_request(stream, auth, *, zone_id=None, path=STREAM, hold_eof=Non
         "raw_path": path.encode(),
         "query_string": b"" if zone_id is None else f"zone_id={zone_id}".encode(),
         "headers": [(b"authorization", f"Bearer {auth.token}".encode())],
-        "state": {"c6_stream": stream},
+        "state": {state_key: stream},
     }
     request_sent = False
 

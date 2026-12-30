@@ -41,10 +41,12 @@ from app.routes import (
     detections,
     occupancy,
     predictions,
+    stream,
     violations,
     zones,
 )
 from app.services.camera_event_stream import CameraEventStream
+from app.services.event_stream import EventStream
 
 settings.validate_auth()
 _ = settings.violations_night_shift  # Parse once at API setup, before serving requests.
@@ -169,11 +171,13 @@ async def _lifespan(_: FastAPI):
     detection_media_base_url = settings.require_detection_media_base_url()
     # Created eagerly but started lazily: no LISTEN session or task runs until
     # the first stream subscribes.
-    stream = CameraEventStream(engine)
+    c6_stream = CameraEventStream(engine)
+    live_stream = EventStream(engine, media_base_url=detection_media_base_url)
     health_probe = _HealthProbe(engine)
     try:
         yield {
-            "c6_stream": stream,
+            "c6_stream": c6_stream,
+            "live_stream": live_stream,
             "health_probe": health_probe,
             "detection_media_base_url": detection_media_base_url,
             "detection_export_slot": Semaphore(1),
@@ -181,9 +185,12 @@ async def _lifespan(_: FastAPI):
     finally:
         health_cleanup = asyncio.create_task(health_probe.aclose())
         try:
-            await stream.aclose()
+            await c6_stream.aclose()
         finally:
-            await health_cleanup
+            try:
+                await live_stream.aclose()
+            finally:
+                await health_cleanup
 
 
 class _App(FastAPI):
@@ -307,6 +314,7 @@ for router in (
     occupancy.router,
     violations.router,
     predictions.router,
+    stream.router,
 ):
     app.include_router(router, prefix="/api/v1")
 
