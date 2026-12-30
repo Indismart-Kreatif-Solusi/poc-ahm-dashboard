@@ -1,12 +1,29 @@
+import hmac
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
-from datetime import date, datetime
+from datetime import UTC, date, datetime
+from hashlib import sha256
+from itertools import islice
 from re import fullmatch
 
-from sqlalchemy import ColumnElement, Row, Select, and_, event, func, or_, select
+import jwt
+from pydantic import AwareDatetime, BaseModel, ValidationError
+from sqlalchemy import (
+    ColumnElement,
+    Row,
+    Select,
+    and_,
+    event,
+    func,
+    literal,
+    or_,
+    select,
+    tuple_,
+)
 from sqlalchemy.orm import Session
 from sqlmodel import col
 
+from app.config import settings
 from app.core.errors import AppError
 from app.core.time import iso_rfc3339, to_wib, wib_day
 from app.models import Camera, Detection, Zone
@@ -20,6 +37,14 @@ _EVENT_LABELS = {
 }
 _CAMERA_JOIN = col(Camera.id) == col(Detection.camera_id)
 _ExportRow = tuple[str, str, str, str, str, str | None, str | None]
+_CURSOR_ALGORITHM = "HS256"
+
+
+class _DetectionCursor(BaseModel):
+    as_of: AwareDatetime
+    detected_at: AwareDatetime
+    id: int
+    scope: str
 
 
 def detection_date_bounds(query: DetectionExportQuery, as_of: datetime) -> tuple[datetime, datetime]:
@@ -132,9 +157,72 @@ def _ordered_rows(
     )
 
 
+def _detection_rows(query: DetectionListQuery, filters: list[ColumnElement[bool]]) -> Select:
+    return _ordered_rows(
+        select(
+            col(Detection.id), col(Detection.kind), col(Detection.detected_at), col(Detection.violation_type),
+            col(Detection.zone_id), col(Zone.name).label("zone_name"), col(Zone.type).label("zone_type"),
+            col(Detection.camera_id), col(Camera.code), col(Camera.name).label("camera_name"),
+            col(Detection.direction), col(Detection.snapshot_key), col(Detection.thumbnail_key),
+        ),
+        query,
+        filters,
+    )
+
+
+def _read_cursor(token: str, signing_key: bytes, scope: str) -> _DetectionCursor:
+    try:
+        claims = jwt.decode(token, signing_key, algorithms=[_CURSOR_ALGORITHM])
+        cursor = _DetectionCursor.model_validate(claims)
+        if cursor.scope == scope:
+            return cursor
+    except (jwt.InvalidTokenError, ValidationError):
+        pass
+    message = "Cursor tidak valid atau tidak cocok dengan filter dan urutan"
+    raise AppError(400, "VALIDATION_ERROR", message, [{"field": "cursor", "message": message}])
+
+
+def _list_cursor(
+    session: Session, query: DetectionListQuery, *, as_of: datetime, media_base_url: str
+) -> tuple[list[dict], dict]:
+    query_json = query.model_dump_json(exclude={"page", "per_page", "pagination", "cursor"})
+    scope = sha256(query_json.encode()).hexdigest()
+    # Use a separate, versioned signing key so a cursor is never a bearer token.
+    signing_key = hmac.digest(settings.JWT_SECRET.encode(), b"ahm:d1:cursor:v1", "sha256")
+    cursor = _read_cursor(query.cursor, signing_key, scope) if query.cursor is not None else None
+    if cursor is not None:
+        as_of = cursor.as_of
+    start, end = detection_date_bounds(query, as_of)
+    filters = _filters(session, query, start, end)
+    if cursor is not None:
+        key = tuple_(col(Detection.detected_at), col(Detection.id))
+        boundary = tuple_(literal(cursor.detected_at), literal(cursor.id))
+        filters.append(key < boundary if query.sort == "-detected_at" else key > boundary)
+
+    rows = session.execute(_detection_rows(query, filters).limit(query.per_page + 1)).all()
+    next_cursor = None
+    if len(rows) > query.per_page:
+        last = rows[query.per_page - 1]
+        # JSON serialization can truncate seconds in historical UTC offsets.
+        payload = _DetectionCursor(
+            as_of=as_of.astimezone(UTC),
+            detected_at=last.detected_at.astimezone(UTC),
+            id=last.id,
+            scope=scope,
+        )
+        next_cursor = jwt.encode(payload.model_dump(mode="json"), signing_key, algorithm=_CURSOR_ALGORITHM)
+    return (
+        [_item(row, media_base_url) for row in islice(rows, query.per_page)],
+        {"per_page": query.per_page, "next_cursor": next_cursor},
+    )
+
+
 def list_detections(
     session: Session, query: DetectionListQuery, *, as_of: datetime, media_base_url: str
 ) -> tuple[list[dict], dict]:
+    if query.pagination == "cursor":
+        return _list_cursor(session, query, as_of=as_of, media_base_url=media_base_url)
+
     start, end = detection_date_bounds(query, as_of)
     filters = _filters(session, query, start, end)
     count = select(func.count()).select_from(Detection)
@@ -151,16 +239,7 @@ def list_detections(
     if offset >= total:
         return [], meta
 
-    page = _ordered_rows(
-        select(
-            col(Detection.id), col(Detection.kind), col(Detection.detected_at), col(Detection.violation_type),
-            col(Detection.zone_id), col(Zone.name).label("zone_name"), col(Zone.type).label("zone_type"),
-            col(Detection.camera_id), col(Camera.code), col(Camera.name).label("camera_name"),
-            col(Detection.direction), col(Detection.snapshot_key), col(Detection.thumbnail_key),
-        ),
-        query,
-        filters,
-    ).offset(offset).limit(query.per_page)
+    page = _detection_rows(query, filters).offset(offset).limit(query.per_page)
     return [_item(row, media_base_url) for row in session.execute(page)], meta
 
 

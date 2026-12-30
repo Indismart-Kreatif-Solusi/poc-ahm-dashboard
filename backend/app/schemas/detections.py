@@ -29,6 +29,13 @@ class DetectionExportQuery(StrictModel):
 class DetectionListQuery(DetectionExportQuery):
     page: int = Field(default=1, ge=1, le=2_147_483_647)
     per_page: int = Field(default=10, ge=1, le=100)
+    pagination: Literal["cursor"] | None = Field(
+        default=None, description="Mode opt-in; jangan dikirim bersama page."
+    )
+    cursor: str | None = Field(
+        default=None, min_length=1, max_length=512,
+        description="next_cursor dari halaman sebelumnya; memerlukan pagination=cursor.",
+    )
 
 
 class DetectionListZone(TypedDict):
@@ -65,7 +72,12 @@ class DetectionListMeta(TypedDict):
     total_pages: int
 
 
+class DetectionCursorMeta(TypedDict):
+    per_page: int
+    next_cursor: str | None
+
+
 class DetectionListResponse(TypedDict):
     success: Literal[True]
     data: list[DetectionListItem]
-    meta: DetectionListMeta
+    meta: DetectionListMeta | DetectionCursorMeta
