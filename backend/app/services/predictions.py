@@ -79,23 +79,22 @@ def _means(samples: Sequence[tuple[int, ...]]) -> list[Fraction]:
 
 
 class _History(NamedTuple):
-    """Hourly snapshots of the sample days that recorded any flow."""
+    """End-of-hour snapshots of the sample days that recorded any flow."""
 
     counts: dict[date, tuple[int, ...]]  # people inside
     nets: dict[date, tuple[int, ...]]  # IN - OUT since that day's midnight
 
 
 def _history(flows: list[Flow], samples: Mapping[date, tuple[datetime, ...]]) -> _History:
-    counts = iter(counts_at(flows, chain.from_iterable(samples.values())))
+    ends = ((*sample[1:], wib_day_bounds(day)[1]) for day, sample in samples.items())
+    counts = iter(counts_at(flows, chain.from_iterable(ends)))
     net_flow = {flow.start: flow.ins - flow.outs for flow in flows}
     history = _History({}, {})
     for day, sample in samples.items():
         day_counts = tuple(islice(counts, len(sample)))
         if any(bucket in net_flow for bucket in sample):
             history.counts[day] = day_counts
-            history.nets[day] = tuple(accumulate(
-                (net_flow.get(bucket, 0) for bucket in sample[:-1]), initial=0
-            ))
+            history.nets[day] = tuple(accumulate(net_flow.get(bucket, 0) for bucket in sample))
     return history
 
 
@@ -231,7 +230,6 @@ def timeseries(
 ) -> dict:
     now = as_of or now_utc()
     day, (start, end) = _target_day(day, now)
-    cutoff = min(now, end)
     scope = _zone_scope(session, zone_id)
     forecast = (
         load_forecast(session, day=day, zone_id=zone_id)
@@ -239,13 +237,13 @@ def timeseries(
         else ForecastDay(tuple(_hourly_buckets(start, end)), {}, None)
     )
     total = forecast.total
-    past = [bucket for bucket in forecast.buckets if bucket <= cutoff]
-    flows = (
-        load_flows(session, spans(start, cutoff), by_zone=False, zone_id=zone_id).get(AREA, [])
-        if scope
-        else []
-    )
-    counts = counts_at(flows, [*past, cutoff])
+    actuals = [
+        point["occupancy"]
+        for point in occupancy.timeseries(
+            session, period="custom", start_date=day, end_date=day, zone_id=zone_id,
+            granularity="hour", as_of=now,
+        )["series"]
+    ]
 
     band = settings.predictions_band_pct
     series = []
@@ -253,14 +251,14 @@ def timeseries(
         predicted = total[index] if total is not None else None
         series.append({
             "bucket_start": iso_rfc3339(to_wib(bucket)),
-            "actual": counts[index] if bucket <= cutoff else None,
+            "actual": actuals[index] if index < len(actuals) else None,
             "predicted": predicted,
             "lower": round(Fraction(predicted * (100 - band), 100)) if predicted is not None else None,
             "upper": round(Fraction(predicted * (100 + band), 100)) if predicted is not None else None,
         })
     return {
         "capacity": sum(zone.capacity for zone in scope.values()),
-        "now": {"at": iso_rfc3339(to_wib(now), timespec="auto"), "actual": counts[-1]} if now < end else None,
+        "now": {"at": iso_rfc3339(to_wib(now), timespec="auto"), "actual": actuals[-1]} if now < end else None,
         "band_pct": band,
         "series": series,
     }

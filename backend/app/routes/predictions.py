@@ -65,8 +65,9 @@ def predictions_timeseries(
     """Grafik okupansi per jam untuk tanggal WIB (default hari ini; tanggal mendatang ditolak).
 
     Hanya `granularity=hour` yang didukung. Tanpa `zone_id`, cakup semua zona aktif.
-    `actual` adalah okupansi pada awal bucket dan bernilai `null` untuk bucket
-    mendatang. `predicted`, `lower`, dan `upper` bernilai `null` bila tidak ada zona
+    `actual` dan `predicted` adalah isi pada akhir jam; untuk jam berjalan, `actual`
+    adalah isi saat request. `actual` bernilai `null` untuk jam yang belum mulai.
+    `predicted`, `lower`, dan `upper` bernilai `null` bila tidak ada zona
     dalam cakupan yang punya hari contoh. `now` bernilai `null` untuk tanggal lampau.
     """
     return ok(predictions.timeseries(session, day=date, zone_id=zone_id))

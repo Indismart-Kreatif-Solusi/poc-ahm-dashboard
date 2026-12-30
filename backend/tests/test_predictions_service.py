@@ -77,7 +77,7 @@ def test_forecast_counts_from_the_lowest_point_and_keeps_net_zero_days(
         datetime(2026, 11, 15, 16, tzinfo=UTC): {2: (1, 1)},  # 23:00 WIB
     })
 
-    assert forecast.by_zone == {1: (0, 0, 2) + (4,) * 21, 2: (0,) * 24}
+    assert forecast.by_zone == {1: (0, 2) + (4,) * 22, 2: (0,) * 24}
 
 
 def test_forecast_aligns_wib_slots_across_offset_change(monkeypatch: pytest.MonkeyPatch):
@@ -92,7 +92,7 @@ def test_forecast_aligns_wib_slots_across_offset_change(monkeypatch: pytest.Monk
         datetime(1948, 5, 3, 17, tzinfo=UTC),
         datetime(1948, 5, 3, 18, tzinfo=UTC),
     )
-    assert forecast.by_zone == {1: (0, 0) + (5,) * 22}
+    assert forecast.by_zone == {1: (0,) + (5,) * 23}
 
 
 def test_forecast_rejects_history_with_an_extra_wib_slot(monkeypatch: pytest.MonkeyPatch):

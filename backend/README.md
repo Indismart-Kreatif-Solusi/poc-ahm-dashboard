@@ -392,9 +392,10 @@ mengandung detik, tanpa menggeser instan.
   yang punya hari contoh. Periksa `zones_over_threshold.forecasted_zones` untuk
   cakupan sampel. P3 tetap memuat semua zona aktif; tanpa forecast, puncak,
   utilisasi prediksi, dan statusnya `null`, bukan `safe`.
-- **P2** hanya menerima `granularity=hour`, bukan `30m`; `actual` adalah
-  isi tepat sebelum **awal jam** dan `null` untuk jam mendatang.
-  `now` berisi aktual hingga cutoff request untuk hari ini, atau `null`
+- **P2** hanya menerima `granularity=hour`, bukan `30m`. Tiap titik adalah isi
+  pada **akhir jam**; untuk jam berjalan, `actual` adalah isi saat request.
+  `actual` sama dengan `occupancy` O3 per jam dan `null` untuk jam yang belum
+  mulai. `now` berisi aktual hingga cutoff request untuk hari ini, atau `null`
   untuk tanggal lampau. **P3** untuk tanggal lampau memakai isi tepat
   sebelum tengah malam berikutnya. Deteksi tepat pada cutoff tidak ikut.
 
