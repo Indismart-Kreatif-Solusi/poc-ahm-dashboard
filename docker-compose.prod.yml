@@ -43,7 +43,7 @@ services:
       POSTGRES_PORT: "5432"
       FRONTEND_HOST: ${FRONTEND_HOST}
     ports:
-      - "127.0.0.1:${BACKEND_PORT:-8020}:8000"
+      - "${BACKEND_PORT:-8020}:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -75,7 +75,7 @@ services:
     container_name: ahm-frontend-${APP_ENV:-prod}
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${FRONTEND_PORT:-3020}:3000"
+      - "${FRONTEND_PORT:-3020}:3000"
     depends_on:
       - backend
     networks:
