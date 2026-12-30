@@ -1,5 +1,5 @@
 import hmac
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from datetime import UTC, date, datetime
 from hashlib import sha256
@@ -36,6 +36,12 @@ _EVENT_LABELS = {
     "safe_zone_violation": ("SZ", "Pelanggaran safe zone"),
 }
 _CAMERA_JOIN = col(Camera.id) == col(Detection.camera_id)
+_ITEM_COLUMNS = (
+    col(Detection.id), col(Detection.kind), col(Detection.detected_at), col(Detection.violation_type),
+    col(Detection.zone_id), col(Zone.name).label("zone_name"), col(Zone.type).label("zone_type"),
+    col(Detection.camera_id), col(Camera.code), col(Camera.name).label("camera_name"),
+    col(Detection.direction), col(Detection.snapshot_key), col(Detection.thumbnail_key),
+)
 _ExportRow = tuple[str, str, str, str, str, str | None, str | None]
 _CURSOR_ALGORITHM = "HS256"
 
@@ -158,16 +164,19 @@ def _ordered_rows(
 
 
 def _detection_rows(query: DetectionListQuery, filters: list[ColumnElement[bool]]) -> Select:
-    return _ordered_rows(
-        select(
-            col(Detection.id), col(Detection.kind), col(Detection.detected_at), col(Detection.violation_type),
-            col(Detection.zone_id), col(Zone.name).label("zone_name"), col(Zone.type).label("zone_type"),
-            col(Detection.camera_id), col(Camera.code), col(Camera.name).label("camera_name"),
-            col(Detection.direction), col(Detection.snapshot_key), col(Detection.thumbnail_key),
-        ),
-        query,
-        filters,
-    )
+    return _ordered_rows(select(*_ITEM_COLUMNS), query, filters)
+
+
+def items_by_ids(
+    session: Session, ids: Sequence[int], *, start: datetime, end: datetime, media_base_url: str
+) -> list[dict]:
+    """D1 items for ``ids`` detected in ``[start, end)``, oldest first."""
+    if not ids:
+        return []
+    query = DetectionExportQuery(sort="detected_at")
+    filters = [*_filters(session, query, start, end), col(Detection.id).in_(ids)]
+    rows = session.execute(_ordered_rows(select(*_ITEM_COLUMNS), query, filters))
+    return [_item(row, media_base_url) for row in rows]
 
 
 def _read_cursor(token: str, signing_key: bytes, scope: str) -> _DetectionCursor:
