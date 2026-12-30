@@ -8,6 +8,7 @@ nobody has to know when that is, and camera misses cannot pile up for days.
 from collections import deque
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from typing import NamedTuple
 
 from sqlalchemy import text
@@ -33,6 +34,7 @@ class Flow(NamedTuple):
     rise: int  # largest climb from an earlier level within the bucket
 
 
+@lru_cache(maxsize=4096)
 def hour_start(value: datetime) -> datetime:
     midnight = wib_day_bounds(wib_day(value))[0]
     return midnight + (value - midnight) // HOUR * HOUR
@@ -73,7 +75,7 @@ def _active_zones(zone_id: int | None, floor_id: int | None = None) -> tuple[str
 def first_crossings(session: Session, *, zone_id: int | None = None) -> dict[int, datetime]:
     """When each active zone first recorded a crossing; zones that never did are absent."""
     active, params = _active_zones(zone_id)
-    # One index lookup per zone; a MIN per zone would read the whole table.
+    # One index lookup per zone; a grouped MIN would read the whole table.
     stmt = text(f"""
 SELECT zone.id, first.detected_at
 FROM ({active}) AS zone
@@ -148,6 +150,10 @@ class _Meter:
             self._lows.popleft()
         return min(self.level, self._lows[0][1]) if self._lows else self.level
 
+    def high(self, flow: Flow) -> int:
+        """Most people inside right after a crossing of the bucket to add next."""
+        return max(flow.rise, flow.high - self.quietest(flow.start))
+
     def add(self, flow: Flow) -> None:
         # The level a bucket opens with counts too, not only those after a crossing.
         low = min(self.level, flow.low)
@@ -157,18 +163,27 @@ class _Meter:
         self.level += flow.ins - flow.outs
 
 
-def counts_at(flows: Sequence[Flow], times: Iterable[datetime]) -> list[int]:
-    """People inside just before each of the ascending ``times``.
+def counts_and_highs(flows: Sequence[Flow], times: Iterable[datetime]) -> list[tuple[int, int]]:
+    """People inside just before each of the ascending ``times``, and the most since the previous one.
 
-    Each time is a bucket boundary, or the cutoff the flows were read up to.
+    Each time is a bucket boundary, or the cutoff the flows were read up to. The most
+    includes the previous time's own count; the first one has no meaning.
     """
-    meter, index, counts = _Meter(), 0, []
+    meter, index, count, result = _Meter(), 0, 0, []
     for at in times:
+        high = count
         while index < len(flows) and flows[index].start < at:
+            high = max(high, meter.high(flows[index]))
             meter.add(flows[index])
             index += 1
-        counts.append(meter.level - meter.quietest(at))
-    return counts
+        count = meter.level - meter.quietest(at)
+        result.append((count, high))
+    return result
+
+
+def counts_at(flows: Sequence[Flow], times: Iterable[datetime]) -> list[int]:
+    """People inside just before each of the ascending ``times``, as in ``counts_and_highs``."""
+    return [count for count, _ in counts_and_highs(flows, times)]
 
 
 def load_peaks(
@@ -186,10 +201,9 @@ def load_peaks(
         meter = _Meter()
         best: tuple[int, Flow, int, int] | None = None
         for flow in flows:
-            quietest = meter.quietest(flow.start)
-            count = max(flow.rise, flow.high - quietest)
+            count = meter.high(flow)
             if flow.start >= start and (best is None or count > best[0]):
-                best = (count, flow, meter.level, quietest)
+                best = (count, flow, meter.level, meter.quietest(flow.start))
             meter.add(flow)
         opening = counts_at(flows, [start])[0]
         if best is not None and best[0] >= opening:

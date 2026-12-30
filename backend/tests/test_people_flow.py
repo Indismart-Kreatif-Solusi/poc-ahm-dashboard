@@ -2,6 +2,7 @@
 
 import random
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -13,6 +14,7 @@ from app.services.people_flow import (
     HOUR,
     WINDOW,
     Flow,
+    counts_and_highs,
     counts_at,
     first_crossings,
     hour_start,
@@ -141,9 +143,12 @@ def test_counts_and_peaks_match_the_rule(session, zone_factory, camera_factory, 
     edges = [start + n * HOUR for n in range(48) if start + n * HOUR < end] + [end]
     active = [(zone.id, stamp, 1 if direction == "IN" else -1) for zone, stamp, direction in rows if zone is not inactive]
 
+    quarter = timedelta(minutes=15)
+    quarters = [start + n * quarter for n in range(192) if start + n * quarter < end] + [end]
     totals, sums = [], [0] * len(edges)
     for by_zone, scopes in ((False, [AREA]), (True, [zone.id for zone in zones])):
         flows = load_flows(session, spans(start, end), by_zone=by_zone)
+        fine = load_flows(session, spans(start, end), by_zone=by_zone, step=quarter)
         peaks = load_peaks(session, start=start, end=end, by_zone=by_zone)
         for scope in scopes:
             events = [(stamp, delta) for zone, stamp, delta in active if not by_zone or zone == scope]
@@ -153,6 +158,15 @@ def test_counts_and_peaks_match_the_rule(session, zone_factory, camera_factory, 
                 sums = [total + count for total, count in zip(sums, counts, strict=True)]
             else:
                 totals = counts
+            for buckets, grid in ((flows, edges), (fine, quarters)):
+                pairs = counts_and_highs(buckets.get(scope, []), grid)
+                assert [count for count, _ in pairs] == [_expected(events, edge) for edge in grid]
+                assert [high for _, high in pairs[1:]] == [
+                    max([_expected(events, opens), *(
+                        _expected(events, stamp, inclusive=True) for stamp, _ in events if opens <= stamp < closes
+                    )])
+                    for opens, closes in pairwise(grid)
+                ]
             moments = sorted({stamp for stamp, _ in events if start <= stamp < end})
             after = [(_expected(events, moment, inclusive=True), moment) for moment in moments]
             best = max(after, key=lambda item: item[0], default=None)

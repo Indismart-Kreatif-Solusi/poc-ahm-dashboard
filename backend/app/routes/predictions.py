@@ -41,7 +41,9 @@ def predictions_summary(
     hanya jika tidak ada zona dalam cakupan yang pernah mencatat arus sebelum
     tanggal itu; zona yang belum pernah mencatat tidak mengosongkan prediksi total.
     `zones_over_threshold.zones` hanya memuat zona yang memiliki prediksi dan
-    mencapai ambang; daftar ini dapat kosong.
+    mencapai ambang; daftar ini dapat kosong. Puncak dihitung per 15 menit,
+    sehingga bisa lebih tinggi dari titik per jam di grafik; `at` adalah awal
+    15 menit itu.
     """
     return ok(predictions.summary(session, day=date, zone_id=zone_id))
 
@@ -92,6 +94,7 @@ def predictions_zones(
     Tanggal menggunakan WIB (default hari ini; tanggal mendatang ditolak).
     `current_count` dihitung untuk tanggal tersebut. Jika prediksi zona tidak
     tersedia, `predicted_peak`, `predicted_utilization_pct`, `status`, dan
-    `status_label` bernilai `null`.
+    `status_label` bernilai `null`. Puncak dihitung per 15 menit; `at` adalah
+    awal 15 menit itu.
     """
     return ok(predictions.zones(session, day=date))
