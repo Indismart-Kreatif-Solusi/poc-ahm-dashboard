@@ -120,4 +120,4 @@ class CameraDetail(_CameraReference):
 class CameraEventCount(TypedDict):
     camera: _CameraReference
     zone: _NamedId
-    event_count: Annotated[int, Field(ge=0)]
+    event_count: Annotated[int, Field(ge=0)] | None

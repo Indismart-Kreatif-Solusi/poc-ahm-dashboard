@@ -217,9 +217,10 @@ writer lain.
   nonaktif dengan `404`. Pada **body C2/C3**, zona tujuan yang tidak ada
   atau nonaktif mendapat `400`; C3 boleh mempertahankan zona nonaktifnya.
   Penghapusan kamera atau zona yang masih dirujuk mendapat `409`.
-- **C6:** `event_count` menghitung baris, bukan kejadian unik. Kamera offline
-  tetap mendapat angka (`0` bila tidak ada deteksi), bukan `null` seperti
-  contoh publik. Tanpa filter, hitung per kamera dan tampilkan zona saat ini.
+- **C6:** `event_count` menghitung baris, bukan kejadian unik. Tanpa deteksi,
+  kamera online mendapat `0` dan kamera offline `null`; kamera offline yang
+  punya deteksi tetap mendapat angkanya. Status selalu yang terbaru, juga untuk
+  periode lampau. Tanpa filter, hitung per kamera dan tampilkan zona saat ini.
   Dengan `zone_id`, gunakan zona yang tercatat pada deteksi; sertakan kamera
   yang kini di zona itu atau punya deteksi yang cocok di sana.
 

@@ -388,7 +388,7 @@ def test_snapshot_stream_matches_today_get(stream_client, engine):
             )["data"]
             assert current == _get(stream_client, headers, other_zone)
             assert current[0]["camera"]["status"] == "offline"
-            assert current[0]["event_count"] == 0
+            assert current[0]["event_count"] is None
 
 
 # -- auth and query contract ---------------------------------------------

@@ -117,8 +117,7 @@ def test_openapi_c3_status_is_optional_boolean_and_stream_is_sse():
     counts = _json_schema(spec, events)["properties"]["data"]
     row = _resolved(spec, counts["items"])
     assert {"camera", "zone", "event_count"} <= set(row["required"])
-    assert row["properties"]["event_count"]["type"] == "integer"
-    assert row["properties"]["event_count"]["minimum"] == 0
+    assert row["properties"]["event_count"]["anyOf"] == [{"type": "integer", "minimum": 0}, {"type": "null"}]
     assert "404" in events["responses"]
 
     stream = paths[_STREAM]["get"]

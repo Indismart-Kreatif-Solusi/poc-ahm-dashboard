@@ -36,7 +36,7 @@ def camera_event_counts(
     current_zone = col(Camera.zone_id)
     attributed_zone = current_zone if zone_id is None else zone_id
     stmt = (
-        select(Camera, col(Zone.id), col(Zone.name), func.coalesce(counts.c.event_count, 0))
+        select(Camera, col(Zone.id), col(Zone.name), counts.c.event_count)
         .select_from(Camera)
         .join(Zone, col(Zone.id) == attributed_zone)
         .outerjoin(counts, counts.c.camera_id == col(Camera.id))
@@ -56,7 +56,8 @@ def camera_event_counts(
                     "status": camera_status(camera),
                 },
                 "zone": {"id": row_zone_id, "name": zone_name},
-                "event_count": event_count,
+                # Nothing seen by an offline camera is unknown, not zero.
+                "event_count": event_count if event_count or camera_status(camera) == "offline" else 0,
             }
         )
     return result
