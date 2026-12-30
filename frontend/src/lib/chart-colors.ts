@@ -31,3 +31,10 @@ export const PREDICTION_SERIES = {
   actual: { label: "Aktual", color: "var(--brand-ungu)" },
   predicted: { label: "Prediksi model", color: "var(--brand-teal)" },
 } as const;
+
+// Arus orang masuk/keluar (O3): `label` untuk tooltip, `legend` untuk keterangan
+// di atas grafik — teks legend mengikuti Figma apa adanya.
+export const OCCUPANCY_FLOW_SERIES = [
+  { key: "in", label: "Masuk", legend: "Masuk (direction IN)", color: "var(--brand-ungu)" },
+  { key: "out", label: "Keluar", legend: "Keluar (direction OUT)", color: "var(--brand-lavender)" },
+] as const;

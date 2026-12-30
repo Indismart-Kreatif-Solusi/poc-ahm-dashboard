@@ -22,8 +22,6 @@ const withParams = (params?: QueryInput) => params ?? {};
 export const queryKeys = {
   all: ALL,
 
-  appShell: () => [...ALL, "app-shell"] as const,
-  navigationBadges: () => [...ALL, "navigation", "badges"] as const,
   authMe: () => [...ALL, "auth", "me"] as const,
   zones: (params?: QueryInput) => [...ZONES, withParams(params)] as const,
   /** Awalan semua query zona, untuk invalidasi setelah tambah/edit zona. */
@@ -32,7 +30,8 @@ export const queryKeys = {
   cameras: {
     root: CAMERAS,
     list: (params?: QueryInput) => [...CAMERAS, "list", withParams(params)] as const,
-    stream: (id: number) => [...CAMERAS, "stream", id] as const,
+    /** C6 — jumlah event per kamera (kartu Log Deteksi halaman Okupansi). */
+    eventCounts: (params?: QueryInput) => [...CAMERAS, "event-counts", withParams(params)] as const,
   },
   map: (params?: QueryInput) => [...ALL, "map", withParams(params)] as const,
 
@@ -60,7 +59,6 @@ export const queryKeys = {
   detections: {
     root: DETECTIONS,
     list: (params?: QueryInput) => [...DETECTIONS, "list", withParams(params)] as const,
-    detail: (id: number) => [...DETECTIONS, "detail", id] as const,
     export: (params?: QueryInput) => [...DETECTIONS, "export", withParams(params)] as const,
   },
 };

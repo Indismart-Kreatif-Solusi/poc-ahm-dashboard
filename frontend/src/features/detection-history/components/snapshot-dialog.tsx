@@ -3,7 +3,6 @@
 import { ImageOff } from "lucide-react";
 import { useState } from "react";
 
-import { CardError } from "@/components/shared/card-error";
 import {
   Dialog,
   DialogContent,
@@ -11,51 +10,56 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Skeleton } from "@/components/ui/skeleton";
-import { useDetection } from "@/features/detection-history/hooks/use-detection";
-import type { DetectionDetail } from "@/features/detection-history/types";
+import type { Detection } from "@/features/detection-history/types";
 import { formatDateTimeSeconds } from "@/lib/format";
 
 type SnapshotDialogProps = {
-  /** ID deteksi yang dibuka; `null` = dialog tertutup. */
-  detectionId: number | null;
+  /** Deteksi yang dibuka; `null` = dialog tertutup. */
+  detection: Detection | null;
   onClose: () => void;
 };
 
 /**
- * Detail snapshot pelanggaran ("Buka snapshot"). Data dari D2 `GET /detections/{id}`.
+ * Detail snapshot pelanggaran ("Buka snapshot").
+ *
+ * Endpoint D2 `GET /detections/{id}` dibatalkan mentor, jadi dialog memakai
+ * item D1 yang diklik apa adanya. Konsekuensinya kotak deteksi
+ * (`bounding_boxes`) dan `confidence` tidak tersedia — keduanya hanya dikirim
+ * D2.
  *
  * Dipakai halaman Live View dan galeri Snapshot Pelanggaran, jadi komponennya
  * berada di domain detection-history.
  */
-export function SnapshotDialog({ detectionId, onClose }: SnapshotDialogProps) {
-  const detail = useDetection(detectionId);
-  const d = detail.data;
-
+export function SnapshotDialog({ detection, onClose }: SnapshotDialogProps) {
   return (
-    <Dialog open={detectionId !== null} onOpenChange={(open) => !open && onClose()}>
+    <Dialog open={detection !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-[760px]">
         <DialogHeader>
-          <DialogTitle>{d ? `Snapshot ${d.event_code}` : "Snapshot pelanggaran"}</DialogTitle>
-          <DialogDescription>{d?.description ?? "Memuat detail deteksi…"}</DialogDescription>
+          <DialogTitle>
+            {detection ? `Snapshot ${detection.event_code}` : "Snapshot pelanggaran"}
+          </DialogTitle>
+          <DialogDescription>
+            {detection
+              ? `${detection.type_label} · ${detection.zone.name}`
+              : "Memuat detail deteksi…"}
+          </DialogDescription>
         </DialogHeader>
 
-        {detail.error ? (
-          <CardError error={detail.error} onRetry={() => detail.refetch()} />
-        ) : !d ? (
-          <Skeleton className="aspect-video w-full rounded-xl" />
-        ) : (
+        {detection && (
           <>
-            <SnapshotImage detection={d} />
+            <SnapshotImage detection={detection} />
 
             <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-xs sm:grid-cols-4">
-              <Info label="Waktu" value={`${formatDateTimeSeconds(d.detected_at)} WIB`} />
-              <Info label="Jenis" value={d.type_label} />
+              <Info
+                label="Waktu"
+                value={`${formatDateTimeSeconds(detection.detected_at)} WIB`}
+              />
+              <Info label="Jenis" value={detection.type_label} />
               <Info
                 label="Zona"
-                value={`${d.zone.name}${d.zone.type_label ? ` · ${d.zone.type_label}` : ""}`}
+                value={`${detection.zone.name}${detection.zone.type_label ? ` · ${detection.zone.type_label}` : ""}`}
               />
-              <Info label="Kamera" value={d.camera.name || d.camera.code} />
+              <Info label="Kamera" value={detection.camera.name || detection.camera.code} />
             </dl>
           </>
         )}
@@ -65,43 +69,32 @@ export function SnapshotDialog({ detectionId, onClose }: SnapshotDialogProps) {
 }
 
 /**
- * Gambar snapshot + kotak deteksi.
+ * Gambar snapshot.
  *
- * URL snapshot dari backend berupa signed URL yang bisa kedaluwarsa, jadi
- * kegagalan muat gambar ditangani di sini (bukan dibiarkan jadi ikon rusak).
+ * Foto diambil dari path yang disimpan backend (nanti: object MinIO), jadi
+ * seluruh isi foto ditampilkan tanpa dipotong. URL-nya bisa kedaluwarsa,
+ * karena itu kegagalan muat gambar ditangani di sini, bukan jadi ikon rusak.
  */
-function SnapshotImage({ detection }: { detection: DetectionDetail }) {
+function SnapshotImage({ detection }: { detection: Detection }) {
   const [failed, setFailed] = useState(false);
   const showImage = Boolean(detection.snapshot_url) && !failed;
+  // Ganti deteksi = coba muat ulang gambar, bukan mewarisi status gagal sebelumnya.
+  const [lastId, setLastId] = useState(detection.id);
+  if (lastId !== detection.id) {
+    setLastId(detection.id);
+    setFailed(false);
+  }
 
   return (
-    <div className="relative aspect-video overflow-hidden rounded-xl bg-brand-navy">
+    <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-brand-navy">
       {showImage ? (
-        <>
-          {/* eslint-disable-next-line @next/next/no-img-element -- URL signed dari backend, domain dinamis */}
-          <img
-            src={detection.snapshot_url ?? ""}
-            alt={`Snapshot ${detection.event_code}`}
-            className="size-full object-cover"
-            onError={() => setFailed(true)}
-          />
-          {detection.bounding_boxes.map((box, index) => (
-            <div
-              key={index}
-              className="absolute rounded-sm border-2 border-status-danger"
-              style={{
-                left: `${box.x * 100}%`,
-                top: `${box.y * 100}%`,
-                width: `${box.w * 100}%`,
-                height: `${box.h * 100}%`,
-              }}
-            >
-              <span className="absolute -top-5 left-0 rounded-sm bg-status-danger px-1 text-[10px] font-medium whitespace-nowrap text-white">
-                {box.label} · {Math.round(detection.confidence * 100)}%
-              </span>
-            </div>
-          ))}
-        </>
+        // eslint-disable-next-line @next/next/no-img-element -- URL signed dari backend, domain dinamis
+        <img
+          src={detection.snapshot_url ?? ""}
+          alt={`Snapshot ${detection.event_code}`}
+          className="size-full object-contain"
+          onError={() => setFailed(true)}
+        />
       ) : (
         <div className="flex size-full flex-col items-center justify-center gap-2 text-white/60">
           <ImageOff className="size-6" />

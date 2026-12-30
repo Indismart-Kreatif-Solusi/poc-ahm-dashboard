@@ -7,14 +7,15 @@ import { DashboardCard } from "@/components/shared/dashboard-card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDetections } from "@/features/detection-history/hooks/use-detections";
-import { useReferenceNow } from "@/features/live-view/hooks/use-reference-now";
+import type { Detection } from "@/features/detection-history/types";
+import { useNow } from "@/features/live-view/hooks/use-now";
 import { formatRelative } from "@/features/live-view/utils";
 import { useOccupancyZones } from "@/features/occupancy/hooks/use-occupancy-zones";
 import { formatClockSeconds, formatNumber } from "@/lib/format";
 
 type LatestViolationCardProps = {
   zoneId: number | null;
-  onOpenSnapshot: (detectionId: number) => void;
+  onOpenSnapshot: (detection: Detection) => void;
 };
 
 /**
@@ -23,7 +24,7 @@ type LatestViolationCardProps = {
  * - O2 `GET /occupancy/zones?period=live` untuk baris "Isi zona saat ini"
  */
 export function LatestViolationCard({ zoneId, onOpenSnapshot }: LatestViolationCardProps) {
-  const now = useReferenceNow();
+  const now = useNow();
   const latest = useDetections({ type: "safe_zone_violation", zoneId, perPage: 1 });
   const occupancy = useOccupancyZones({ period: "live" });
 
@@ -55,7 +56,7 @@ export function LatestViolationCard({ zoneId, onOpenSnapshot }: LatestViolationC
         <>
           <button
             type="button"
-            onClick={() => onOpenSnapshot(item.id)}
+            onClick={() => onOpenSnapshot(item)}
             aria-label={`Buka snapshot ${item.event_code}`}
             className="relative flex aspect-video items-center justify-center overflow-hidden rounded-lg bg-brand-navy focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
           >
@@ -98,7 +99,7 @@ export function LatestViolationCard({ zoneId, onOpenSnapshot }: LatestViolationC
             variant="outline"
             className="w-full"
             disabled={!item.snapshot_url}
-            onClick={() => onOpenSnapshot(item.id)}
+            onClick={() => onOpenSnapshot(item)}
           >
             <ImageIcon /> Buka snapshot
           </Button>

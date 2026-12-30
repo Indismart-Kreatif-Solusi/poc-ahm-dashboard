@@ -31,6 +31,7 @@ npm run dev
 
 Dashboard dapat diakses di: `http://localhost:3000`
 =======
+
 ## Menjalankan Aplikasi dengan Docker Compose
 
 Seluruh layanan aplikasi (**Frontend Next.js**, **Backend FastAPI**, dan **Database PostgreSQL**) dapat dijalankan secara bersamaan dalam satu jaringan terisolasi menggunakan Docker Compose.
@@ -55,7 +56,13 @@ cp .env.example .env
 Copy-Item .env.example .env
 ```
 
-_(Nilai default pada `.env.example` sudah disesuaikan agar langsung berjalan di environment lokal tanpa perlu diubah)._
+Sebelum `docker compose up`, sesuaikan konfigurasi PostgreSQL di `.env`.
+Isi `JWT_SECRET` dengan rahasia acak minimal 32 karakter dan setel
+`DETECTION_MEDIA_BASE_URL` ke prefix HTTPS media deteksi.
+
+Startup backend menjalankan migrasi, tetapi tidak melakukan seed otomatis.
+Jika database baru memerlukan akun dan data awal, isi kredensial admin dan
+viewer untuk seed dan ikuti [langkah penyiapan backend](backend/README.md#docker-compose).
 
 ---
 

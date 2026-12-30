@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDownRight, ArrowUpRight, Download, ExternalLink, Table as TableIcon } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Download, History, Image as ImageIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { DashboardCard } from "@/components/shared/dashboard-card";
@@ -17,6 +17,7 @@ import {
 import { useAreaMap } from "@/features/area-map/hooks/use-area-map";
 import { DetectionPagination } from "@/features/detection-history/components/detection-pagination";
 import { DetectionToolbar } from "@/features/detection-history/components/detection-toolbar";
+import { SnapshotDialog } from "@/features/detection-history/components/snapshot-dialog";
 import { DEFAULT_DETECTION_FILTERS } from "@/features/detection-history/constants";
 import type { DetectionFilters } from "@/features/detection-history/filter-types";
 import { useDetections } from "@/features/detection-history/hooks/use-detections";
@@ -71,24 +72,25 @@ function toQueryInput(filters: DetectionFilters): QueryInput {
 }
 
 /**
- * Kolom Snapshot sesuai Figma: tautan "Lihat snapshot ↗" untuk event yang punya
- * gambar, dan "-" untuk arus orang.
+ * Kolom Snapshot: tombol "Buka snapshot" yang membuka dialog berisi foto
+ * lengkap, sama seperti Live View. Sebelumnya tautan ini
+ * membuka file gambar mentah di tab baru sehingga konteks event hilang.
  */
-function SnapshotCell({ item }: { item: Detection }) {
+function SnapshotCell({ item, onOpen }: { item: Detection; onOpen: (item: Detection) => void }) {
   if (!item.snapshot_url) {
     return <span className="text-muted-foreground">-</span>;
   }
 
   return (
-    <a
-      href={item.snapshot_url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="inline-flex items-center gap-1 whitespace-nowrap text-brand-ungu hover:underline"
+    <button
+      type="button"
+      onClick={() => onOpen(item)}
+      aria-label={`Buka snapshot ${item.event_code}`}
+      className="inline-flex items-center gap-1 whitespace-nowrap text-brand-ungu hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
     >
-      Lihat snapshot
-      <ExternalLink className="size-3" aria-hidden />
-    </a>
+      <ImageIcon className="size-3" aria-hidden />
+      Buka snapshot
+    </button>
   );
 }
 
@@ -108,7 +110,13 @@ function DirectionCell({ direction }: { direction: Detection["direction"] }) {
   );
 }
 
-function DetectionRow({ item }: { item: Detection }) {
+function DetectionRow({
+  item,
+  onOpenSnapshot,
+}: {
+  item: Detection;
+  onOpenSnapshot: (item: Detection) => void;
+}) {
   const chip = TYPE_CHIP[item.type as keyof typeof TYPE_CHIP] ?? FALLBACK_CHIP;
 
   return (
@@ -137,7 +145,7 @@ function DetectionRow({ item }: { item: Detection }) {
         <DirectionCell direction={item.direction} />
       </TableCell>
       <TableCell>
-        <SnapshotCell item={item} />
+        <SnapshotCell item={item} onOpen={onOpenSnapshot} />
       </TableCell>
     </TableRow>
   );
@@ -158,6 +166,8 @@ export function DetectionHistoryCard() {
   const [search, setSearch] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  // Deteksi yang dialognya terbuka; `null` = tertutup.
+  const [snapshotItem, setSnapshotItem] = useState<Detection | null>(null);
 
   // Setiap perubahan filter kembali ke halaman 1, kecuali perubahan halaman itu sendiri.
   const updateFilters = (patch: Partial<DetectionFilters>) => {
@@ -219,71 +229,79 @@ export function DetectionHistoryCard() {
   );
 
   return (
-    <DashboardCard
-      title="History Deteksi"
-      icon={TableIcon}
-      description="(arus orang & pelanggaran safe zone)"
-      action={exportButton}
-      className="h-full"
-    >
-      <DetectionToolbar
-        filters={filters}
-        zones={zones.data}
-        cameras={map.data?.cameras}
-        onChange={updateFilters}
-        onReset={() => {
-          setSearch("");
-          setFilters(DEFAULT_DETECTION_FILTERS);
-        }}
-      />
+    <>
+      <DashboardCard
+        title="History Deteksi"
+        icon={History}
+        description="(arus orang & pelanggaran safe zone)"
+        action={exportButton}
+        className="h-full"
+      >
+        <DetectionToolbar
+          filters={filters}
+          zones={zones.data}
+          cameras={map.data?.cameras}
+          onChange={updateFilters}
+          onReset={() => {
+            setSearch("");
+            setFilters(DEFAULT_DETECTION_FILTERS);
+          }}
+        />
 
-      {exportError && <p className="mt-2 text-xs text-status-danger">{exportError}</p>}
+        {exportError && <p className="mt-2 text-xs text-status-danger">{exportError}</p>}
 
-      <div className="mt-3">
-        {isError && (
-          <p className="text-sm text-status-danger">Gagal memuat data: {error?.message}</p>
-        )}
-        {!data && !isError && <DetectionTableSkeleton />}
-        {data && data.length === 0 && (
-          <p className="text-sm text-muted-foreground">Belum ada deteksi pada filter ini.</p>
-        )}
-        {data && data.length > 0 && (
-          // min-w: di layar sempit tabel bisa digeser ke samping, bukan terhimpit
-          <Table className="min-w-[56rem] text-xs">
-            <TableHeader>
-              <TableRow className="border-0 bg-muted/60 hover:bg-muted/60">
-                {COLUMNS.map((column) => (
-                  <TableHead
-                    key={column.label}
-                    className={cn(
-                      "h-8 text-xs font-medium whitespace-nowrap text-muted-foreground",
-                      column.className,
-                    )}
-                  >
-                    {column.label}
-                  </TableHead>
+        <div className="mt-3">
+          {isError && (
+            <p className="text-sm text-status-danger">Gagal memuat data: {error?.message}</p>
+          )}
+          {!data && !isError && <DetectionTableSkeleton />}
+          {data && data.length === 0 && (
+            <p className="text-sm text-muted-foreground">Belum ada deteksi pada filter ini.</p>
+          )}
+          {data && data.length > 0 && (
+            // min-w: di layar sempit tabel bisa digeser ke samping, bukan terhimpit
+            <Table className="min-w-[56rem] text-xs">
+              <TableHeader>
+                <TableRow className="border-0 bg-muted/60 hover:bg-muted/60">
+                  {COLUMNS.map((column) => (
+                    <TableHead
+                      key={column.label}
+                      className={cn(
+                        "h-8 text-xs font-medium whitespace-nowrap text-muted-foreground",
+                        column.className,
+                      )}
+                    >
+                      {column.label}
+                    </TableHead>
+                  ))}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.map((item) => (
+                  <DetectionRow
+                    key={item.id}
+                    item={item}
+                    onOpenSnapshot={setSnapshotItem}
+                  />
                 ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.map((item) => (
-                <DetectionRow key={item.id} item={item} />
-              ))}
-            </TableBody>
-          </Table>
-        )}
+              </TableBody>
+            </Table>
+          )}
 
-        {meta && (
-          <DetectionPagination
-            page={meta.page}
-            perPage={meta.per_page}
-            total={meta.total}
-            totalPages={totalPages}
-            onPageChange={(page) => updateFilters({ page })}
-            onPerPageChange={(perPage) => updateFilters({ perPage })}
-          />
-        )}
-      </div>
-    </DashboardCard>
+          {meta && (
+            <DetectionPagination
+              page={meta.page}
+              perPage={meta.per_page}
+              total={meta.total}
+              totalPages={totalPages}
+              onPageChange={(page) => updateFilters({ page })}
+              onPerPageChange={(perPage) => updateFilters({ perPage })}
+            />
+          )}
+        </div>
+      </DashboardCard>
+
+      <SnapshotDialog detection={snapshotItem} onClose={() => setSnapshotItem(null)} />
+    </>
   );
 }

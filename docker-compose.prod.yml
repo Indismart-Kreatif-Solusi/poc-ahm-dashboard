@@ -33,13 +33,17 @@ services:
       dockerfile: Dockerfile
     container_name: ahm-backend-${APP_ENV:-prod}
     restart: unless-stopped
+    command: >
+      sh -c "alembic upgrade head &&
+      uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --no-access-log --log-level info --ws none"
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
       FRONTEND_HOST: ${FRONTEND_HOST}
     ports:
-      - "127.0.0.1:${BACKEND_PORT:-8020}:8000"
+      - "${BACKEND_PORT:-8020}:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -62,11 +66,16 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
         NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME}
-        NEXT_PUBLIC_USE_MOCK: "false"
+        # Mock tetap aktif; integrasi API asli dibatasi lewat INTEGRATED_API.
+        # Kalau USE_MOCK=false, semua endpoint memanggil API asli termasuk yang
+        # belum ada di backend (/map, /detections, /app-shell, /cameras/{id}/stream),
+        # sehingga halaman terkait akan 404.
+        NEXT_PUBLIC_USE_MOCK: "true"
+        NEXT_PUBLIC_INTEGRATED_API: "true"
     container_name: ahm-frontend-${APP_ENV:-prod}
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${FRONTEND_PORT:-3020}:3000"
+      - "${FRONTEND_PORT:-3020}:3000"
     depends_on:
       - backend
     networks:

@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from app.core.errors import AppError
-from app.models import Camera, Floor
+from app.models import Camera, Floor, Zone
 from app.services import master
 
 
@@ -36,8 +36,8 @@ def test_first_floor_raises_when_none_active(session):
 def test_create_zone_appends_after_highest_sort_order(session, floor, zone_factory):
     zone_factory(sort_order=4)
 
-    zone = master.create_zone(session, name=" Baru ", type_="parking", capacity=3)
-
+    data = master.create_zone(session, name=" Baru ", type_="parking", capacity=3)
+    zone = session.get(Zone, data["id"])
     assert zone.name == "Baru"
     assert zone.sort_order == 5
     assert zone.floor_id == floor.id
@@ -53,12 +53,14 @@ def test_list_zones_excludes_inactive_and_filters_type(session, zone_factory):
     assert [zone.name for zone in master.list_zones(session, "parking")] == ["Parkir"]
 
 
-def test_zone_name_taken_is_case_insensitive(session, zone_factory):
+def test_name_taken_is_case_insensitive(session, zone_factory):
     zone = zone_factory(name="Zona Parkir")
 
-    assert master.zone_name_taken(session, "  ZONA PARKIR  ") is True
-    assert master.zone_name_taken(session, "Zona Lain") is False
-    assert master.zone_name_taken(session, "zona parkir", exclude_id=zone.id) is False
+    assert master.name_taken(session, Zone, "  ZONA PARKIR  ") is True
+    assert master.name_taken(session, Zone, "Zona Lain") is False
+    assert (
+        master.name_taken(session, Zone, "zona parkir", exclude_id=zone.id) is False
+    )
 
 
 def test_create_camera_generates_next_code(session, zone_factory, camera_factory):
@@ -74,39 +76,8 @@ def test_create_camera_generates_next_code(session, zone_factory, camera_factory
         is_active=True,
     )
 
-    assert camera.code == "CAM-10"
-    assert camera.is_online is False
-
-
-def test_create_camera_reuses_code_from_name(session, zone_factory):
-    zone = zone_factory()
-
-    camera = master.create_camera(
-        session,
-        name="cam-07 pintu",
-        stream_url="rtsp://new",
-        zone_id=zone.id,
-        is_active=True,
-    )
-
-    assert camera.code == "CAM-07"
-
-
-def test_create_camera_falls_back_when_name_code_is_taken(
-    session, zone_factory, camera_factory
-):
-    zone = zone_factory()
-    camera_factory(zone, code="CAM-07")
-
-    camera = master.create_camera(
-        session,
-        name="CAM-07 pintu",
-        stream_url="rtsp://new",
-        zone_id=zone.id,
-        is_active=True,
-    )
-
-    assert camera.code == "CAM-08"
+    assert camera["code"] == "CAM-10"
+    assert camera["status"] == "offline"
 
 
 @pytest.mark.parametrize(
@@ -152,5 +123,51 @@ def test_camera_detail_formats_last_seen_in_wib(zone_factory):
         "is_active": True,
         "status": "online",
         "last_seen_at": "2026-01-01T07:00:00+07:00",
-        "zone": {"id": zone.id, "name": "Zona Parkir", "type": "parking"},
+        "zone": {
+            "id": zone.id,
+            "name": "Zona Parkir",
+            "type": "parking",
+            "type_label": "Parkir",
+        },
     }
+
+
+def test_create_camera_counts_lowercase_codes(session, zone_factory, camera_factory):
+    zone = zone_factory()
+    camera_factory(zone, code="cam-01")
+
+    camera = master.create_camera(
+        session,
+        name="Kamera Baru",
+        stream_url="rtsp://new",
+        zone_id=zone.id,
+        is_active=True,
+    )
+
+    assert camera["code"] == "CAM-02"
+
+
+def test_create_camera_allocates_last_code_before_overflow(
+    session, zone_factory, camera_factory
+):
+    zone = zone_factory()
+    camera_factory(zone, code="CAM-9999999999999998")
+
+    camera = master.create_camera(
+        session,
+        name="Kamera Terakhir",
+        stream_url="rtsp://last",
+        zone_id=zone.id,
+        is_active=True,
+    )
+    assert camera["code"] == "CAM-9999999999999999"
+
+    with pytest.raises(AppError, match="Kode kamera sudah habis") as exc_info:
+        master.create_camera(
+            session,
+            name="Kamera Baru",
+            stream_url="rtsp://new",
+            zone_id=zone.id,
+            is_active=True,
+        )
+    assert exc_info.value.status_code == 409

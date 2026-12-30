@@ -26,7 +26,7 @@ import {
   bucketLabel,
   formatTopZones,
   isMidnight,
-  isNightHour,
+  isNightShift,
   peakOf,
   tickLabel,
   totalOf,
@@ -97,7 +97,10 @@ function ViolationsChartBody({ data }: { data: ViolationsTimeseries }) {
     peak: peakOf(bucket),
   }));
 
-  const nightRows = hourly ? series.filter((bucket) => isNightHour(bucket.bucket_start)) : [];
+  // Penanda shift malam berasal dari backend (`bucket.shift`). Bila backend
+  // belum mengonfigurasi jadwalnya, daftar ini kosong dan blok hijau tidak
+  // digambar - frontend tidak lagi menebak jamnya sendiri.
+  const nightRows = hourly ? series.filter(isNightShift) : [];
   const nightStart = nightRows[0]?.bucket_start;
   const nightEnd = nightRows[nightRows.length - 1]?.bucket_start;
   const midnight = hourly
@@ -227,7 +230,9 @@ function ViolationsChartBody({ data }: { data: ViolationsTimeseries }) {
         <span className="font-medium text-foreground">{summary.last_24h_total} pelanggaran</span>{" "}
         (hari ini {summary.period_total}) · Puncak{" "}
         <span className="font-medium text-foreground">
-          {bucketLabel(summary.peak.bucket_start, granularity)} ({summary.peak.count})
+          {summary.peak
+            ? `${bucketLabel(summary.peak.bucket_start, granularity)} (${summary.peak.count})`
+            : "—"}
         </span>
         {summary.top_zones.length > 0 && (
           <> · Terbanyak: {formatTopZones(summary.top_zones)}</>

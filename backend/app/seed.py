@@ -1,15 +1,20 @@
-"""Seed master `floors`, `zones`, dan `cameras`."""
+"""Seed master `floors`, `zones`, `cameras`, dan akun admin/viewer."""
 
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TypedDict
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlmodel import col
 
+from app.config import settings
+from app.core.geometry import drawable_polygon
+from app.core.security import hash_password
+from app.core.username import username_key, username_key_sql
 from app.database import engine
-from app.models import Camera, Floor, Zone
+from app.models import Camera, Floor, User, Zone
+from app.services.master import lock_camera_codes, lower_equals
 
 
 class FloorSeed(TypedDict):
@@ -42,49 +47,55 @@ class CameraSeed(TypedDict):
 
 FLOOR: FloorSeed = {
     "name": "Basement P1",
-    "image_url": "https://cdn.ahm.local/maps/basement-p1.png",
+    "image_url": "https://i.ibb.co.com/4nkKCDbK/floorplan-parking-lot.png",
     "image_width": 1201,
     "image_height": 1101,
     "sort_order": 0,
 }
 
-# Urutan mengikuti kontrak Z1 (GET /zones). `shape` = array titik [x, y]
-# relatif 0-1 terhadap gambar denah, disalin dari mocks/map.json frontend.
+
+def _p1_box(left: int, top: int, right: int, bottom: int) -> list[list[float]]:
+    return [[x / FLOOR["image_width"], y / FLOOR["image_height"]]
+            for x, y in ((left, top), (right, top), (right, bottom), (left, bottom))]
+
+
+# `shape` = array titik [x, y] relatif 0-1 terhadap gambar denah.
+# Frontend memakai {type: "polygon", points: [...]}; backend menyimpan points saja.
 ZONES: list[ZoneSeed] = [
     {
         "name": "Area Tengah",
         "type": "parking",
         "capacity": 500,
         "sort_order": 0,
-        "shape": [[0.254, 0.415], [0.793, 0.415], [0.793, 0.588], [0.254, 0.588]],
+        "shape": _p1_box(330, 380, 890, 680),
     },
     {
         "name": "Ramp Masuk",
         "type": "entry_access",
         "capacity": 150,
         "sort_order": 1,
-        "shape": [[0.13, 0.219], [0.25, 0.219], [0.25, 0.289], [0.13, 0.289]],
+        "shape": _p1_box(120, 290, 310, 470),
     },
     {
         "name": "Blok Utara",
         "type": "parking",
         "capacity": 450,
         "sort_order": 2,
-        "shape": [[0.292, 0.138], [0.743, 0.138], [0.743, 0.242], [0.292, 0.242]],
+        "shape": _p1_box(300, 110, 900, 330),
     },
     {
         "name": "Blok Selatan",
         "type": "parking",
         "capacity": 550,
         "sort_order": 3,
-        "shape": [[0.18, 0.688], [0.874, 0.688], [0.874, 0.826], [0.18, 0.826]],
+        "shape": _p1_box(200, 700, 960, 910),
     },
     {
         "name": "Gerbang Keluar",
         "type": "exit_access",
         "capacity": 150,
         "sort_order": 4,
-        "shape": [[0.817, 0.819], [0.982, 0.819], [0.982, 0.879], [0.817, 0.879]],
+        "shape": _p1_box(330, 925, 890, 1055),
     },
 ]
 
@@ -97,8 +108,8 @@ CAMERAS: list[CameraSeed] = [
         "is_active": True,
         "is_online": True,
         "last_seen_at": datetime(2026, 11, 16, 9, 35, tzinfo=UTC),
-        "position_x": Decimal("0.13"),
-        "position_y": Decimal("0.255"),
+        "position_x": Decimal("0.1570"),
+        "position_y": Decimal("0.4455"),
     },
     {
         "code": "CAM-02",
@@ -108,8 +119,8 @@ CAMERAS: list[CameraSeed] = [
         "is_active": True,
         "is_online": True,
         "last_seen_at": datetime(2026, 11, 16, 9, 35, tzinfo=UTC),
-        "position_x": Decimal("0.42"),
-        "position_y": Decimal("0.575"),
+        "position_x": Decimal("0.3318"),
+        "position_y": Decimal("0.5908"),
     },
     {
         "code": "CAM-03",
@@ -119,8 +130,8 @@ CAMERAS: list[CameraSeed] = [
         "is_active": True,
         "is_online": True,
         "last_seen_at": datetime(2026, 11, 16, 9, 35, tzinfo=UTC),
-        "position_x": Decimal("0.68"),
-        "position_y": Decimal("0.575"),
+        "position_x": Decimal("0.6815"),
+        "position_y": Decimal("0.5908"),
     },
     {
         "code": "CAM-04",
@@ -130,8 +141,8 @@ CAMERAS: list[CameraSeed] = [
         "is_active": True,
         "is_online": True,
         "last_seen_at": datetime(2026, 11, 16, 9, 35, tzinfo=UTC),
-        "position_x": Decimal("0.47"),
-        "position_y": Decimal("0.19"),
+        "position_x": Decimal("0.4983"),
+        "position_y": Decimal("0.2820"),
     },
     {
         "code": "CAM-05",
@@ -141,8 +152,8 @@ CAMERAS: list[CameraSeed] = [
         "is_active": True,
         "is_online": False,
         "last_seen_at": datetime(2026, 11, 16, 7, 2, tzinfo=UTC),
-        "position_x": Decimal("0.47"),
-        "position_y": Decimal("0.757"),
+        "position_x": Decimal("0.4996"),
+        "position_y": Decimal("0.7906"),
     },
     {
         "code": "CAM-06",
@@ -152,57 +163,140 @@ CAMERAS: list[CameraSeed] = [
         "is_active": True,
         "is_online": True,
         "last_seen_at": datetime(2026, 11, 16, 9, 35, tzinfo=UTC),
-        "position_x": Decimal("0.9"),
-        "position_y": Decimal("0.849"),
+        "position_x": Decimal("0.4983"),
+        "position_y": Decimal("0.9269"),
     },
 ]
 
 
-def seed(session: Session) -> tuple[int, int, int]:
-    floor = (
+def validate_polygon(shape: list[list[float]]) -> None:
+    """Validasi bentuk di boundary tulis, bukan di CHECK constraint DB."""
+    if not drawable_polygon(shape):
+        raise ValueError("shape zona harus memiliki minimal 3 titik [x, y] dalam rentang 0..1 dan luas tak nol")
+
+
+ADMIN_FULL_NAME = "Administrator"
+ADMIN_POSITION = "Safety Officer"
+ADMIN_SHIFT = "Shift 2"
+ADMIN_LAST_LOGIN = datetime(2026, 11, 16, 0, 58, tzinfo=UTC)
+
+VIEWER_FULL_NAME = "Viewer"
+VIEWER_POSITION = "Safety Officer"
+VIEWER_SHIFT = "Shift 2"
+
+
+def _ensure_user(
+    session: Session,
+    *,
+    username: str,
+    password: str,
+    role: str,
+    full_name: str,
+    position: str,
+    shift: str,
+    last_login_at: datetime | None,
+) -> None:
+    username = username.strip()
+    existing = (
         session.execute(
-            select(Floor).where(func.lower(col(Floor.name)) == FLOOR["name"].lower())
+            select(User)
+            .where(username_key_sql(col(User.username)) == username_key(username))
+            .with_for_update()
         )
         .scalars()
         .first()
     )
+    if existing is None:
+        session.add(
+            User(
+                username=username,
+                password_hash=hash_password(password),
+                full_name=full_name,
+                role=role,
+                position=position,
+                shift=shift,
+                is_active=True,
+                last_login_at=last_login_at,
+            )
+        )
+        return
+
+
+def seed(session: Session) -> tuple[int, int, int]:
+    settings.validate_seed()
+    floor_id = session.scalar(
+        select(col(Floor.id)).where(lower_equals(col(Floor.name), FLOOR["name"]))
+    )
     floors_added = 0
-    if floor is None:
+    if floor_id is None:
         floor = Floor(**FLOOR)
         session.add(floor)
         session.flush()
+        floor_id = floor.id
         floors_added = 1
 
-    floor_id = floor.id
     assert floor_id is not None
 
-    existing = set(session.execute(select(func.lower(col(Zone.name)))).scalars().all())
     zones_added = 0
-    for data in ZONES:
-        if data["name"].lower() in existing:
-            continue
-        session.add(Zone(floor_id=floor_id, **data))
-        zones_added += 1
+    # Validate all polygons before flushing the new zones.
+    with session.no_autoflush:
+        for data in ZONES:
+            validate_polygon(data["shape"])
+            existing_id = session.scalar(
+                select(col(Zone.id)).where(lower_equals(col(Zone.name), data["name"]))
+            )
+            if existing_id is not None:
+                continue
+            session.add(Zone(floor_id=floor_id, **data))
+            zones_added += 1
     session.flush()
 
-    zone_ids = {
-        name.lower(): zone_id
-        for name, zone_id in session.execute(select(col(Zone.name), col(Zone.id))).all()
-    }
-    existing_codes = set(
-        session.execute(select(func.lower(Camera.code))).scalars().all()
+    _ensure_user(
+        session,
+        username=settings.ADMIN_USERNAME,
+        password=settings.ADMIN_PASSWORD,
+        role="admin",
+        full_name=ADMIN_FULL_NAME,
+        position=ADMIN_POSITION,
+        shift=ADMIN_SHIFT,
+        last_login_at=ADMIN_LAST_LOGIN,
     )
+    _ensure_user(
+        session,
+        username=settings.VIEWER_USERNAME,
+        password=settings.VIEWER_PASSWORD,
+        role="viewer",
+        full_name=VIEWER_FULL_NAME,
+        position=VIEWER_POSITION,
+        shift=VIEWER_SHIFT,
+        last_login_at=None,
+    )
+
+    lock_camera_codes(session)
+
     cameras_added = 0
     for data in CAMERAS:
-        if data["code"].lower() in existing_codes:
+        existing_id = session.scalar(
+            select(col(Camera.id)).where(lower_equals(col(Camera.code), data["code"]))
+        )
+        if existing_id is not None:
             continue
-        zone_id = zone_ids.get(data["zone"].lower())
+        zone_id = session.scalar(
+            select(col(Zone.id)).where(lower_equals(col(Zone.name), data["zone"]))
+        )
         if zone_id is None:
             raise RuntimeError(f"Zona '{data['zone']}' untuk {data['code']} tidak ada")
+        name = data["name"].strip()
+        existing_name = session.scalar(
+            select(col(Camera.id)).where(lower_equals(col(Camera.name), name))
+        )
+        if existing_name is not None:
+            print(f"Seed: kamera {name!r} sudah ada dengan kode berbeda; dilewati.")
+            continue
         session.add(
             Camera(
                 code=data["code"],
-                name=data["name"],
+                name=name,
                 stream_url=data["stream_url"],
                 zone_id=zone_id,
                 is_active=data["is_active"],

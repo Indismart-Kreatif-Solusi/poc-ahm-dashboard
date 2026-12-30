@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Event Counts Playground</title>
+  <link rel="icon" href="data:,">
+  <script src="/ui.js" defer></script>
+  <style>
+    :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+    body { margin: 2rem auto; max-width: 56rem; padding: 0 1rem; }
+    h1, h2, p { margin: 0 0 .65rem; }
+    h2 { font-size: 1.15rem; }
+    section { border: 1px solid GrayText; border-radius: .5rem; margin: 1rem 0; padding: 1rem; }
+    .controls { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+    label { display: grid; gap: .2rem; }
+    input, select, button { font: inherit; padding: .35rem .55rem; max-width: 100%; }
+    .status { margin: .65rem 0 0; }
+    #target { overflow-wrap: anywhere; }
+    table { width: 100%; margin: .75rem 0; border-collapse: collapse; }
+    th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid GrayText; }
+    th:last-child, td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+    pre { overflow: auto; max-height: 22rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Event Counts Playground</h1>
+    <p>Picu deteksi uji dan periksa snapshot SSE asli. Khusus database development lokal.</p>
+    <p id="target">Membaca konfigurasi lokal…</p>
+
+    <section aria-labelledby="login-title">
+      <h2 id="login-title">1. Masuk dengan akun dev</h2>
+      <form id="login" class="controls" method="post">
+        <label>Username <input name="username" autocomplete="username" required maxlength="200"></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
+        <button id="sign-in">Masuk</button>
+      </form>
+      <p class="status" id="login-status" role="status"></p>
+    </section>
+
+    <section aria-labelledby="stream-title">
+      <h2 id="stream-title">2. Pantau stream hari ini (WIB)</h2>
+      <form id="stream" class="controls">
+        <label>Zona stream <select id="zone" disabled><option value="">Semua zona</option></select></label>
+        <button id="connect" disabled>Sambungkan</button>
+        <button id="disconnect" type="button" disabled>Putuskan</button>
+      </form>
+      <p class="status" id="stream-status" role="status">Belum tersambung.</p>
+      <p class="status" id="snapshot-status" role="status">Belum ada snapshot.</p>
+      <table id="snapshot-table" hidden aria-label="Snapshot terakhir">
+        <thead><tr><th scope="col">Kamera</th><th scope="col">Zona</th><th scope="col">Event</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <details id="raw-snapshot" hidden>
+        <summary>Payload JSON terakhir</summary>
+        <pre id="payload"></pre>
+      </details>
+    </section>
+
+    <section aria-labelledby="write-title">
+      <h2 id="write-title">3. Picu deteksi uji</h2>
+      <p>Deteksi sungguhan ditulis ke DB dev. Kamera yang dipilih tidak harus berada di zona yang sedang dipantau.</p>
+      <form id="detection" class="controls">
+        <label>Kamera deteksi <select id="camera" required disabled><option value="">Pilih kamera</option></select></label>
+        <button id="send" disabled>Kirim deteksi uji</button>
+      </form>
+      <p class="status" id="write-status" role="status"></p>
+    </section>
+  </main>
+</body>
+</html>

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { DashboardCard } from "@/components/shared/dashboard-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDetections } from "@/features/detection-history/hooks/use-detections";
+import type { Detection } from "@/features/detection-history/types";
 import { CardError } from "@/components/shared/card-error";
 import { todayWib } from "@/lib/clock";
 import { formatClock, formatNumber } from "@/lib/format";
@@ -15,7 +16,7 @@ const RECENT_LIMIT = 20;
 
 type RecentViolationsCardProps = {
   zoneId: number | null;
-  onOpenSnapshot: (detectionId: number) => void;
+  onOpenSnapshot: (detection: Detection) => void;
   className?: string;
 };
 
@@ -71,7 +72,7 @@ export function RecentViolationsCard({
             <li key={item.id}>
               <button
                 type="button"
-                onClick={() => onOpenSnapshot(item.id)}
+                onClick={() => onOpenSnapshot(item)}
                 className="flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:outline-none"
               >
                 <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-status-danger/10 text-status-danger">

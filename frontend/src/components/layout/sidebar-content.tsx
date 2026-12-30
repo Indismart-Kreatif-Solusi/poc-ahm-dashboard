@@ -5,11 +5,12 @@ import { usePathname } from "next/navigation";
 
 import { AhmLogo } from "@/components/layout/ahm-logo";
 import { NAV_FOOTER_ITEMS, NAV_GROUPS, type NavItem } from "@/components/layout/nav-config";
+import { APP_SHELL } from "@/features/app-shell/constants";
+import type { NavBadgeKey } from "@/features/app-shell/types";
 import { InitialsAvatar } from "@/components/shared/initials-avatar";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useAppShell } from "@/features/app-shell/hooks/use-app-shell";
-import type { NavBadgeKey } from "@/features/app-shell/types";
 import { useAuthMe } from "@/features/auth/hooks/use-auth-me";
+import { useViolationsSummary } from "@/features/violations/hooks/use-violations-summary";
 import { cn } from "@/lib/utils";
 
 type NavLinkProps = {
@@ -47,28 +48,25 @@ type SidebarContentProps = {
 
 export function SidebarContent({ onNavigate }: SidebarContentProps) {
   const pathname = usePathname();
-  const { data } = useAppShell();
   const { data: me } = useAuthMe();
+  // Badge "Pelanggaran" diambil dari V1, bukan dari `/navigation/badges` yang
+  // belum ada di backend. Tanpa ini sidebar bisa menampilkan angka berbeda
+  // dengan kartu Total Pelanggaran di halaman yang sedang dibuka.
+  const { data: violations } = useViolationsSummary({ period: "today" });
 
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
-  const getBadge = (key?: NavBadgeKey) => (key && data ? data.navBadges[key] : undefined);
+  const badges: Partial<Record<NavBadgeKey, number>> = { violations: violations?.total };
+  const getBadge = (key?: NavBadgeKey) => (key ? badges[key] : undefined);
 
   return (
     <div className="flex h-full flex-col">
       {/* Logo */}
       <div className="flex items-center gap-3 px-2 pb-6">
         <AhmLogo />
-        {data ? (
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-brand-navy">{data.appName}</p>
-            <p className="truncate text-xs text-muted-foreground">{data.appSubtitle}</p>
-          </div>
-        ) : (
-          <div className="space-y-1.5">
-            <Skeleton className="h-4 w-24" />
-            <Skeleton className="h-3 w-20" />
-          </div>
-        )}
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-brand-navy">{APP_SHELL.appName}</p>
+          <p className="truncate text-xs text-muted-foreground">{APP_SHELL.appSubtitle}</p>
+        </div>
       </div>
 
       {/* Menu utama */}
